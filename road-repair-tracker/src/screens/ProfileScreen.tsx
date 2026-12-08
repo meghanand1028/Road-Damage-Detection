@@ -16,20 +16,31 @@ import { theme } from '../../theme';
 import { useTheme } from '../context/ThemeContext';
 import { HamburgerMenu } from '../components/HamburgerMenu';
 import { complaintsStore, Complaint } from '../services/complaintsStore';
+import { userSession, CitizenSession } from '../services/userSession';
 
 export function ProfileScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { isDark, toggleTheme } = useTheme();
   const [complaints, setComplaints] = useState<Complaint[]>(complaintsStore.getComplaints());
+  const [session, setSession] = useState<CitizenSession | null>(userSession.getSession());
   const [activeTab, setActiveTab] = useState<'All' | 'New' | 'In Progress' | 'Resolved'>('All');
   const [smsAlerts, setSmsAlerts] = useState(true);
   const [autoGps, setAutoGps] = useState(true);
 
   useEffect(() => {
+    userSession.loadSession().then((loaded) => {
+      if (loaded) setSession(loaded);
+    });
+    const unsubSession = userSession.subscribe(() => {
+      setSession(userSession.getSession());
+    });
     const unsubscribe = complaintsStore.subscribe(() => {
       setComplaints([...complaintsStore.getComplaints()]);
     });
-    return unsubscribe;
+    return () => {
+      unsubSession();
+      unsubscribe();
+    };
   }, []);
 
   // Filter complaints
@@ -147,14 +158,20 @@ export function ProfileScreen({ navigation }: any) {
             </View>
             <View style={{ flex: 1 }}>
               <View style={styles.nameRow}>
-                <Text style={[styles.userName, { color: isDark ? '#ffffff' : '#09090b' }]}>Rahul Patil</Text>
+                <Text style={[styles.userName, { color: isDark ? '#ffffff' : '#09090b' }]}>
+                  {session?.name || (session?.digits ? `Citizen ${session.digits}` : 'Rahul Patil')}
+                </Text>
                 <View style={styles.scoutBadge}>
                   <MaterialIcons name="verified" size={12} color={theme.colors.tertiary} />
                   <Text style={styles.scoutBadgeText}>Verified Citizen</Text>
                 </View>
               </View>
-              <Text style={styles.userWard}>Ward 8 Resident • Panchavati, Nashik</Text>
-              <Text style={[styles.userContact, { color: isDark ? '#a1a1aa' : '#52525b' }]}>+91 98230 45678 • rahul.patil@civicportal.org</Text>
+              <Text style={styles.userWard}>
+                {session?.id ? `ID: ${session.id}` : 'Ward 8 Resident • Panchavati, Nashik'}
+              </Text>
+              <Text style={[styles.userContact, { color: isDark ? '#a1a1aa' : '#52525b' }]}>
+                {session?.phone || '+91 98230 45678'}{session?.email ? ` • ${session.email}` : session?.id ? '' : ' • rahul.patil@civicportal.org'}
+              </Text>
             </View>
           </View>
 

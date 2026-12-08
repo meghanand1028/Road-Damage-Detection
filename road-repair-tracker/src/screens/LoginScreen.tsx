@@ -9,6 +9,7 @@ import * as Google from 'expo-auth-session/providers/google';
 import * as AuthSession from 'expo-auth-session';
 import { GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
 import { auth } from '../services/firebase';
+import { isValidIndianMobile, userSession } from '../services/userSession';
 import Constants from 'expo-constants';
 import { Alert } from 'react-native';
 
@@ -18,10 +19,9 @@ export function LoginScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { isDark } = useTheme();
   const [role, setRole] = useState<'citizen' | 'admin'>('citizen');
-  const [authMode, setAuthMode] = useState<'otp' | 'pwd'>('otp');
-  const [passwordVisible, setPasswordVisible] = useState(false);
-
-
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [isRegistering, setIsRegistering] = useState(false);
 
   const [request, response, promptAsync] = Google.useAuthRequest({
     webClientId: '533964304637-9465htodkkkj0gjpcbhqob401ckkssap.apps.googleusercontent.com',
@@ -34,13 +34,38 @@ export function LoginScreen({ navigation }: any) {
     if (response?.type === 'success') {
       const { id_token } = response.params;
       const credential = GoogleAuthProvider.credential(id_token);
-      signInWithCredential(auth, credential).then(() => {
+      signInWithCredential(auth, credential).then(async (cred) => {
+        await userSession.setGoogleSession(cred.user);
         navigation.navigate('MainTabs');
       }).catch(err => {
         console.log('Firebase Auth Error:', err);
       });
     }
   }, [response]);
+
+  const handlePhoneChange = (text: string) => {
+    const digits = text.replace(/\D/g, '').slice(0, 10);
+    setPhoneNumber(digits);
+    if (phoneError) setPhoneError(null);
+  };
+
+  const handleDirectRegistration = async () => {
+    if (isRegistering) return;
+    if (!isValidIndianMobile(phoneNumber)) {
+      setPhoneError('Enter a valid 10-digit mobile number.');
+      return;
+    }
+
+    setIsRegistering(true);
+    try {
+      await userSession.registerWithMobile(phoneNumber);
+      navigation.navigate('MainTabs');
+    } catch (err: any) {
+      Alert.alert('Registration Error', err?.message || 'Unable to register with this number.');
+    } finally {
+      setIsRegistering(false);
+    }
+  };
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -122,23 +147,21 @@ export function LoginScreen({ navigation }: any) {
               </TouchableOpacity>
             </View>
             
-            <View style={[styles.helperBanner, { backgroundColor: isDark ? '#18181b' : theme.colors.secondaryContainer + '66' }]}>
-              <MaterialIcons name="info" size={16} color={theme.colors.primary} />
-              <Text style={[styles.helperText, { color: isDark ? '#d4d4d8' : theme.colors.onSecondaryContainer }]}>
-                {role === 'citizen' ? 'Resident portal: Instant SMS code or 1-tap civic credentials.' : 'DPW Crew portal: Requires Division SSO, Smart CAC card, or Badge PIN.'}
-              </Text>
-            </View>
+            {role === 'admin' && (
+              <View style={[styles.helperBanner, { backgroundColor: isDark ? '#18181b' : theme.colors.secondaryContainer + '66' }]}>
+                <MaterialIcons name="info" size={16} color={theme.colors.primary} />
+                <Text style={[styles.helperText, { color: isDark ? '#d4d4d8' : theme.colors.onSecondaryContainer }]}>
+                  DPW Crew portal: Requires Division SSO, Smart CAC card, or Badge PIN.
+                </Text>
+              </View>
+            )}
           </View>
 
           {role === 'citizen' ? (
             /* Citizen Auth Flow */
             <View style={styles.authFlow}>
-              {/* SSO Buttons */}
+              {/* Google SSO Button */}
               <View style={styles.ssoGrid}>
-                <TouchableOpacity style={[styles.ssoBtn, { backgroundColor: isDark ? '#18181b' : '#ffffff', borderColor: isDark ? '#27272a' : '#e4e4e7', borderWidth: 1 }]}>
-                  <MaterialIcons name="apple" size={18} color={isDark ? '#ffffff' : '#09090b'} />
-                  <Text style={[styles.ssoText, { color: isDark ? '#ffffff' : '#09090b' }]}>Apple</Text>
-                </TouchableOpacity>
                 <TouchableOpacity 
                   style={[styles.ssoBtn, { backgroundColor: isDark ? '#18181b' : '#ffffff', borderColor: isDark ? '#27272a' : '#e4e4e7', borderWidth: 1 }]}
                   disabled={!request}
@@ -146,91 +169,48 @@ export function LoginScreen({ navigation }: any) {
                     promptAsync();
                   }}
                 >
-                  <Text style={[styles.ssoText, { color: '#4285F4' }]}>Google</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={[styles.ssoBtn, { backgroundColor: isDark ? '#18181b' : '#ffffff', borderColor: isDark ? '#27272a' : '#e4e4e7', borderWidth: 1 }]}>
-                  <MaterialIcons name="badge" size={18} color={theme.colors.primary} />
-                  <Text style={[styles.ssoText, { color: theme.colors.primary }]}>GovID</Text>
+                  <Text style={[styles.ssoText, { color: '#4285F4' }]}>Continue with Google</Text>
                 </TouchableOpacity>
               </View>
 
               <View style={styles.divider}>
                 <View style={[styles.dividerLine, { backgroundColor: isDark ? '#27272a' : '#e4e4e7' }]} />
-                <Text style={[styles.dividerText, { color: isDark ? '#a1a1aa' : '#71717a' }]}>OR ENTER MOBILE / EMAIL</Text>
+                <Text style={[styles.dividerText, { color: isDark ? '#a1a1aa' : '#71717a' }]}>OR REGISTER WITH MOBILE</Text>
                 <View style={[styles.dividerLine, { backgroundColor: isDark ? '#27272a' : '#e4e4e7' }]} />
               </View>
 
               <View style={[styles.inputCard, { backgroundColor: isDark ? '#000000' : '#ffffff', borderColor: isDark ? '#18181b' : '#e4e4e7', borderWidth: 1 }]}>
                 <Text style={[styles.label, { color: isDark ? '#ffffff' : '#09090b' }]}>Registered Contact</Text>
-                <View style={[styles.inputWrapper, { backgroundColor: isDark ? '#18181b' : '#f4f4f5', borderColor: isDark ? '#27272a' : '#e4e4e7', borderWidth: 1 }]}>
-                  <Text style={[styles.prefixText, { color: isDark ? '#a1a1aa' : '#71717a' }]}>+1</Text>
+                <View style={[
+                  styles.inputWrapper,
+                  { backgroundColor: isDark ? '#18181b' : '#f4f4f5', borderColor: phoneError ? theme.colors.error : (isDark ? '#27272a' : '#e4e4e7'), borderWidth: 1 }
+                ]}>
+                  <Text style={[styles.prefixText, { color: isDark ? '#ffffff' : '#09090b' }]}>+91</Text>
                   <View style={[styles.verticalDivider, { backgroundColor: isDark ? '#27272a' : '#e4e4e7' }]} />
                   <TextInput 
                     style={[styles.input, { color: isDark ? '#ffffff' : '#09090b' }]} 
-                    placeholder="(555) 019-2834 or name@city.org" 
-                    placeholderTextColor={isDark ? '#71717a' : theme.colors.outline}
+                    placeholder="0000000000" 
+                    placeholderTextColor={isDark ? '#52525b' : '#a1a1aa'}
+                    value={phoneNumber}
+                    onChangeText={handlePhoneChange}
+                    keyboardType="number-pad"
+                    maxLength={10}
                   />
                   <MaterialIcons name="smartphone" size={20} color={isDark ? '#a1a1aa' : theme.colors.onSurfaceVariant} />
                 </View>
-
-                <View style={styles.authModeToggle}>
-                  <View style={styles.authModeLeft}>
-                    <TouchableOpacity 
-                      style={[styles.authModeBtn, { backgroundColor: isDark ? '#18181b' : '#f4f4f5' }, authMode === 'otp' && styles.authModeBtnActive]}
-                      onPress={() => setAuthMode('otp')}
-                    >
-                      <Text style={[styles.authModeText, { color: isDark ? '#a1a1aa' : '#71717a' }, authMode === 'otp' && styles.authModeTextActive]}>6-Digit SMS OTP</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity 
-                      style={[styles.authModeBtn, { backgroundColor: isDark ? '#18181b' : '#f4f4f5' }, authMode === 'pwd' && styles.authModeBtnActive]}
-                      onPress={() => setAuthMode('pwd')}
-                    >
-                      <Text style={[styles.authModeText, { color: isDark ? '#a1a1aa' : '#71717a' }, authMode === 'pwd' && styles.authModeTextActive]}>Password</Text>
-                    </TouchableOpacity>
-                  </View>
-                  <TouchableOpacity>
-                    <Text style={styles.helpLinkText}>Need help?</Text>
-                  </TouchableOpacity>
-                </View>
-
-                {authMode === 'pwd' && (
-                  <View style={styles.passwordField}>
-                    <Text style={[styles.label, { color: isDark ? '#ffffff' : '#09090b' }]}>Your Account Password</Text>
-                    <View style={[styles.inputWrapper, { backgroundColor: isDark ? '#18181b' : '#f4f4f5', borderColor: isDark ? '#27272a' : '#e4e4e7', borderWidth: 1 }]}>
-                      <TextInput 
-                        style={[styles.input, { color: isDark ? '#ffffff' : '#09090b' }]} 
-                        placeholder="••••••••••••" 
-                        placeholderTextColor={isDark ? '#71717a' : theme.colors.outline}
-                        secureTextEntry={!passwordVisible}
-                      />
-                      <TouchableOpacity onPress={() => setPasswordVisible(!passwordVisible)}>
-                        <MaterialIcons name={passwordVisible ? "visibility" : "visibility-off"} size={20} color={isDark ? '#a1a1aa' : theme.colors.onSurfaceVariant} />
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                )}
-
-                <View style={styles.checkboxRow}>
-                  <TouchableOpacity style={styles.checkbox}>
-                    <MaterialIcons name="check" size={16} color="#ffffff" style={{ opacity: 1 }} />
-                  </TouchableOpacity>
-                  <Text style={[styles.checkboxText, { color: isDark ? '#a1a1aa' : '#71717a' }]}>Remember this device for 30 days</Text>
-                </View>
+                {phoneError ? (
+                  <Text style={styles.errorText}>{phoneError}</Text>
+                ) : null}
               </View>
 
-              <TouchableOpacity style={styles.submitBtn} onPress={() => {
-                if (authMode === 'otp') {
-                  navigation.navigate('OTPVerification');
-                } else {
-                  navigation.navigate('MainTabs');
-                }
-              }}>
-                <MaterialIcons name={authMode === 'otp' ? "send-to-mobile" : "lock-open"} size={20} color="#ffffff" />
-                <Text style={styles.submitBtnText}>{authMode === 'otp' ? 'Send 6-Digit SMS Code' : 'Sign In to CivicRoad'}</Text>
+              <TouchableOpacity
+                style={[styles.submitBtn, isRegistering && { opacity: 0.7 }]}
+                onPress={handleDirectRegistration}
+                disabled={isRegistering}
+              >
+                <MaterialIcons name="how-to-reg" size={20} color="#ffffff" />
+                <Text style={styles.submitBtnText}>{isRegistering ? 'Registering...' : 'Registration'}</Text>
               </TouchableOpacity>
-              
-
-
             </View>
           ) : (
             /* Admin Auth Flow */
@@ -603,61 +583,17 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: theme.colors.onSurface,
   },
-  authModeToggle: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 12,
-  },
-  authModeLeft: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  authModeBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-    backgroundColor: theme.colors.surfaceContainer,
-  },
-  authModeBtnActive: {
-    backgroundColor: theme.colors.primary,
-  },
-  authModeText: {
+  errorText: {
     fontFamily: theme.typography.fontFamily,
-    fontSize: 11,
-    fontWeight: '600',
-    color: theme.colors.onSurfaceVariant,
-  },
-  authModeTextActive: {
-    color: theme.colors.onPrimary,
+    fontSize: 12,
+    color: theme.colors.error,
+    marginTop: 8,
   },
   helpLinkText: {
     fontFamily: theme.typography.fontFamily,
     fontSize: 11,
     fontWeight: '600',
     color: theme.colors.primary,
-  },
-  passwordField: {
-    marginTop: 16,
-  },
-  checkboxRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginTop: 16,
-  },
-  checkbox: {
-    width: 20,
-    height: 20,
-    borderRadius: 6,
-    backgroundColor: theme.colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkboxText: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 12,
-    color: theme.colors.onSurfaceVariant,
   },
   submitBtn: {
     height: 48,

@@ -20,6 +20,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { theme } from '../../theme';
 import { useTheme } from '../context/ThemeContext';
 import { complaintsStore, Complaint } from '../services/complaintsStore';
+import { userSession } from '../services/userSession';
 import { 
   detectUserLiveLocation, 
   DEFAULT_LIVE_SPOT, 
@@ -48,9 +49,12 @@ export function ReportScreen({ navigation, route }: any) {
   const [currentSpot, setCurrentSpot] = useState<GeoSpot>(DEFAULT_LIVE_SPOT);
 
   // Citizen Information state
-  const [citizenName, setCitizenName] = useState('Rahul Patil');
-  const [citizenPhone, setCitizenPhone] = useState('+91 98230 45678');
-  const [citizenEmail, setCitizenEmail] = useState('rahul.patil@civicportal.org');
+  const activeSession = userSession.getSession();
+  const [citizenName, setCitizenName] = useState(
+    activeSession?.name || (activeSession?.digits ? `Citizen ${activeSession.digits}` : 'Rahul Patil')
+  );
+  const [citizenPhone, setCitizenPhone] = useState(activeSession?.phone || '+91 98230 45678');
+  const [citizenEmail, setCitizenEmail] = useState(activeSession?.email || 'rahul.patil@civicportal.org');
   const [citizenWard, setCitizenWard] = useState('Ward 8 • Panchavati, Nashik');
   const [shareContact, setShareContact] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);

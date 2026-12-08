@@ -51,7 +51,7 @@ export function LoginScreen({ navigation }: any) {
           </TouchableOpacity>
           <View style={styles.headerBrand}>
             <Image 
-              source={{ uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuB4fsTUFX6JkeJ7BcmSg-lgGDXYiv66dkIcxLRqieE5Uu-OrAylfP2f7hJ2UsMy0CLCtH7ZAAITDy5xF7TaZ6nOMjN-XLKyWOOFt6-ZTCN_1rSvcLQ_SivjkD5-FQanesmEg8LhLUGFYKDTMemZM5n5Y5Iwm6EJhfupsRqus-X4lvecu6JF4fm0d_uNj5cMJVOHV-tSk4JA33ZDAIQJvpHPloepVV91Kzy5xK-vST_BMzxzViBmoyEP' }} 
+              source={require('../../assets/logo.png')} 
               style={styles.logoSmall} 
             />
             <Text style={styles.brandText}>CivicRoad</Text>
@@ -70,7 +70,7 @@ export function LoginScreen({ navigation }: any) {
             <View style={styles.logoContainer}>
               <View style={[styles.logoBox, { backgroundColor: isDark ? '#09090b' : '#ffffff', borderColor: isDark ? '#18181b' : '#e4e4e7', borderWidth: 1 }]}>
                 <Image 
-                  source={{ uri: 'https://lh3.googleusercontent.com/aida/AEtjO1UxarIZN_0eX1B1jvCWr_tOqn3SzDTrsuG4_P_TZtuYcKL9H0UOfWdKCEzWV1yc3U8HXGlHLH9xHtMH6G4GtVorFGGt19m8qkMPSThU2g_EekKFHWYug_A3CiR0K7TTcfWxLAE5jw5QQrv3d6G9_UHkaCovT4D6PkZHnuPl__4jcCxx1KmtUI0cp6WcZlxnjFp9cGrXj3oK4cRtJawa-IVCn_-XxtPAQYmcVhRHhrmAEnysmrdjSNFL' }} 
+                  source={require('../../assets/logo.png')} 
                   style={styles.logoLarge}
                 />
               </View>

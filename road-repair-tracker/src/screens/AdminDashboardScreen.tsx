@@ -43,7 +43,7 @@ export function AdminDashboardScreen({ navigation }: any) {
       <View style={[styles.header, { backgroundColor: isDark ? '#000000' : '#ffffff', borderBottomColor: isDark ? '#18181b' : '#e4e4e7' }]}>
         <View style={styles.headerLeft}>
           <Image
-            source={{ uri: 'https://lh3.googleusercontent.com/aida/AEtjO1UxarIZN_0eX1B1jvCWr_tOqn3SzDTrsuG4_P_TZtuYcKL9H0UOfWdKCEzWV1yc3U8HXGlHLH9xHtMH6G4GtVorFGGt19m8qkMPSThU2g_EekKFHWYug_A3CiR0K7TTcfWxLAE5jw5QQrv3d6G9_UHkaCovT4D6PkZHnuPl__4jcCxx1KmtUI0cp6WcZlxnjFp9cGrXj3oK4cRtJawa-IVCn_-XxtPAQYmcVhRHhrmAEnysmrdjSNFL' }}
+            source={require('../../assets/logo.png')}
             style={styles.logoIcon}
           />
           <View>

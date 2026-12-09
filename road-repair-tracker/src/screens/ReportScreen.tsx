@@ -20,7 +20,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { theme } from '../../theme';
 import { useTheme } from '../context/ThemeContext';
 import { complaintsStore, Complaint } from '../services/complaintsStore';
-import { userSession } from '../services/userSession';
+import { getProfileAvatarSource, userSession } from '../services/userSession';
 import { 
   detectUserLiveLocation, 
   DEFAULT_LIVE_SPOT, 
@@ -486,9 +486,7 @@ export function ReportScreen({ navigation, route }: any) {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           
           <View style={[styles.citizenAvatar, isDark && { borderColor: '#27272a' }]}>
-            <Text style={styles.citizenAvatarText}>
-              {citizenName ? citizenName.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() : 'RP'}
-            </Text>
+            <Image source={getProfileAvatarSource(activeSession?.gender)} style={styles.citizenAvatarImage} />
           </View>
         </View>
       </View>
@@ -1531,17 +1529,16 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: theme.colors.primary,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
     borderColor: theme.colors.surfaceContainerHighest,
   },
-  citizenAvatarText: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 13,
-    fontWeight: '700',
-    color: theme.colors.onPrimary,
+  citizenAvatarImage: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'cover',
   },
   scrollContent: {
     padding: theme.spacing.gutter,

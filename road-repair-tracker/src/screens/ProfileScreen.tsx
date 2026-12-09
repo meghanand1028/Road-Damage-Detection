@@ -16,7 +16,7 @@ import { theme } from '../../theme';
 import { useTheme } from '../context/ThemeContext';
 import { HamburgerMenu } from '../components/HamburgerMenu';
 import { complaintsStore, Complaint } from '../services/complaintsStore';
-import { userSession, CitizenSession } from '../services/userSession';
+import { CitizenSession, getProfileAvatarSource, userSession } from '../services/userSession';
 
 export function ProfileScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
@@ -152,10 +152,17 @@ export function ProfileScreen({ navigation }: any) {
         {/* Profile Card */}
         <View style={[styles.profileCard, { backgroundColor: isDark ? '#000000' : '#ffffff', borderColor: isDark ? '#18181b' : '#e4e4e7' }]}>
           <View style={styles.profileTopRow}>
-            {/* Clean Initials Avatar */}
-            <View style={styles.avatarCircle}>
-              <Text style={styles.avatarText}>RP</Text>
-            </View>
+            {/* Profile Avatar (Men / Women) */}
+            <TouchableOpacity
+              style={styles.avatarCircle}
+              onPress={() => userSession.setGender(session?.gender === 'women' ? 'men' : 'women')}
+              activeOpacity={0.85}
+            >
+              <Image
+                source={getProfileAvatarSource(session?.gender)}
+                style={styles.avatarImage}
+              />
+            </TouchableOpacity>
             <View style={{ flex: 1 }}>
               <View style={styles.nameRow}>
                 <Text style={[styles.userName, { color: isDark ? '#ffffff' : '#09090b' }]}>
@@ -503,22 +510,21 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   avatarCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: theme.colors.primary,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: theme.colors.primary,
-    shadowOpacity: 0.3,
+    shadowOpacity: 0.2,
     shadowRadius: 6,
     elevation: 3,
   },
-  avatarText: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 18,
-    fontWeight: '800',
-    color: theme.colors.onPrimary,
+  avatarImage: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'cover',
   },
   nameRow: {
     flexDirection: 'row',

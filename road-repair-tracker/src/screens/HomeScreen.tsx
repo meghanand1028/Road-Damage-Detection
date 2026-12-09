@@ -14,16 +14,27 @@ import * as ImagePicker from 'expo-image-picker';
 import { theme } from '../../theme';
 import { useTheme } from '../context/ThemeContext';
 import { complaintsStore, Complaint } from '../services/complaintsStore';
+import { CitizenSession, getProfileAvatarSource, userSession } from '../services/userSession';
 
 export function HomeScreen({ navigation }: any) {
   const { isDark } = useTheme();
   const [complaints, setComplaints] = useState<Complaint[]>(complaintsStore.getComplaints());
+  const [session, setSession] = useState<CitizenSession | null>(userSession.getSession());
 
   useEffect(() => {
+    userSession.loadSession().then((loaded) => {
+      if (loaded) setSession(loaded);
+    });
+    const unsubSession = userSession.subscribe(() => {
+      setSession(userSession.getSession());
+    });
     const unsubscribe = complaintsStore.subscribe(() => {
       setComplaints([...complaintsStore.getComplaints()]);
     });
-    return unsubscribe;
+    return () => {
+      unsubSession();
+      unsubscribe();
+    };
   }, []);
 
   const handleCaptureCamera = async () => {
@@ -123,7 +134,7 @@ export function HomeScreen({ navigation }: any) {
             style={[styles.avatarCircle, isDark && { borderColor: '#27272a' }]}
             onPress={() => navigation.navigate('ProfileTab')}
           >
-            <Text style={styles.avatarText}>RP</Text>
+            <Image source={getProfileAvatarSource(session?.gender)} style={styles.avatarImage} />
           </TouchableOpacity>
         </View>
       </View>
@@ -133,7 +144,9 @@ export function HomeScreen({ navigation }: any) {
         {/* Welcome Section */}
         <View style={[styles.welcomeCard, { backgroundColor: isDark ? '#000000' : '#ffffff', borderColor: isDark ? '#18181b' : '#e4e4e7' }]}>
           <View style={styles.welcomeTextGroup}>
-            <Text style={[styles.welcomeTitle, { color: isDark ? '#ffffff' : '#09090b' }]}>Hello, Rahul 👋</Text>
+            <Text style={[styles.welcomeTitle, { color: isDark ? '#ffffff' : '#09090b' }]}>
+              Hello, {session?.name || (session?.digits ? `Citizen ${session.digits}` : 'Rahul')} 👋
+            </Text>
             <Text style={[styles.welcomeSub, { color: isDark ? '#a1a1aa' : '#52525b' }]}>
               Ward 8 Resident • Help report and track hazardous potholes, deep cracks, and road defects in your neighborhood.
             </Text>
@@ -378,17 +391,16 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: theme.colors.primary,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
     borderColor: theme.colors.surfaceContainerHighest,
   },
-  avatarText: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 13,
-    fontWeight: '700',
-    color: theme.colors.onPrimary,
+  avatarImage: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'cover',
   },
   scrollContent: {
     padding: theme.spacing.gutter,

@@ -2,13 +2,23 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from './firebase';
 
+export type ProfileGender = 'men' | 'women';
+
 export interface CitizenSession {
   id: string;
   phone: string;
   digits?: string;
+  gender?: ProfileGender;
   name?: string;
   email?: string;
   registeredAt: string;
+}
+
+const MEN_AVATAR = require('../../assets/avatar-men.png');
+const WOMEN_AVATAR = require('../../assets/avatar-women.png');
+
+export function getProfileAvatarSource(gender?: ProfileGender) {
+  return gender === 'women' ? WOMEN_AVATAR : MEN_AVATAR;
 }
 
 const SESSION_STORAGE_KEY = '@civicroad_citizen_session';
@@ -54,7 +64,7 @@ export const userSession = {
     return currentSession;
   },
 
-  async registerWithMobile(rawDigits: string): Promise<CitizenSession> {
+  async registerWithMobile(rawDigits: string, gender: ProfileGender = 'men'): Promise<CitizenSession> {
     const digits = rawDigits.replace(/\D/g, '');
     if (!isValidIndianMobile(digits)) {
       throw new Error('Please enter a valid 10-digit mobile number.');
@@ -65,6 +75,7 @@ export const userSession = {
       id,
       phone: formatIndianPhone(digits),
       digits,
+      gender,
       registeredAt: new Date().toISOString(),
     };
 
@@ -80,6 +91,7 @@ export const userSession = {
         id,
         phone: session.phone,
         digits,
+        gender,
         registeredAt: session.registeredAt,
         lastActiveAt: serverTimestamp(),
       },
@@ -87,6 +99,30 @@ export const userSession = {
     ).catch(() => {});
 
     return session;
+  },
+
+  async setGender(gender: ProfileGender): Promise<void> {
+    if (!currentSession) {
+      currentSession = {
+        id: '+919823045678',
+        phone: '+91 98230 45678',
+        digits: '9823045678',
+        gender,
+        registeredAt: new Date().toISOString(),
+      };
+    } else {
+      currentSession = { ...currentSession, gender };
+    }
+    notifyListeners();
+
+    await AsyncStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(currentSession)).catch(() => {});
+    if (currentSession.id) {
+      setDoc(
+        doc(db, 'citizens', currentSession.id),
+        { gender, lastActiveAt: serverTimestamp() },
+        { merge: true }
+      ).catch(() => {});
+    }
   },
 
   async setGoogleSession(user: {

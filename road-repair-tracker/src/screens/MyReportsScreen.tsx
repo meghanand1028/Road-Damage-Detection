@@ -14,20 +14,31 @@ import { theme } from '../../theme';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { complaintsStore, Complaint } from '../services/complaintsStore';
+import { CitizenSession, getProfileAvatarSource, userSession } from '../services/userSession';
 import { useTheme } from '../context/ThemeContext';
 
 export function MyReportsScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { isDark } = useTheme();
   const [complaints, setComplaints] = useState<Complaint[]>(complaintsStore.getComplaints());
+  const [session, setSession] = useState<CitizenSession | null>(userSession.getSession());
   const [activeTab, setActiveTab] = useState<'all' | 'new' | 'under-review' | 'assigned' | 'resolved'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
+    userSession.loadSession().then((loaded) => {
+      if (loaded) setSession(loaded);
+    });
+    const unsubSession = userSession.subscribe(() => {
+      setSession(userSession.getSession());
+    });
     const unsubscribe = complaintsStore.subscribe(() => {
       setComplaints([...complaintsStore.getComplaints()]);
     });
-    return unsubscribe;
+    return () => {
+      unsubSession();
+      unsubscribe();
+    };
   }, []);
 
   const totalCount = complaints.length;
@@ -165,7 +176,7 @@ export function MyReportsScreen({ navigation }: any) {
             style={[styles.profileAvatar, isDark && { borderColor: '#27272a' }]}
             onPress={() => navigation.navigate('ProfileTab')}
           >
-            <Text style={styles.profileAvatarText}>AR</Text>
+            <Image source={getProfileAvatarSource(session?.gender)} style={styles.profileAvatarImage} />
           </TouchableOpacity>
         </View>
       </View>
@@ -438,17 +449,16 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: theme.colors.primary,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
     borderColor: theme.colors.surfaceContainerHighest,
   },
-  profileAvatarText: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 12,
-    fontWeight: '700',
-    color: theme.colors.onPrimary,
+  profileAvatarImage: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'cover',
   },
   scrollContent: {
     paddingTop: theme.spacing.spaceSm,

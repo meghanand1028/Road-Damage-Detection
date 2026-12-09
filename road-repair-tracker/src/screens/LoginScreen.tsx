@@ -9,7 +9,7 @@ import * as Google from 'expo-auth-session/providers/google';
 import * as AuthSession from 'expo-auth-session';
 import { GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
 import { auth } from '../services/firebase';
-import { isValidIndianMobile, userSession } from '../services/userSession';
+import { getProfileAvatarSource, isValidIndianMobile, ProfileGender, userSession } from '../services/userSession';
 import Constants from 'expo-constants';
 import { Alert } from 'react-native';
 
@@ -20,6 +20,7 @@ export function LoginScreen({ navigation }: any) {
   const { isDark } = useTheme();
   const [role, setRole] = useState<'citizen' | 'admin'>('citizen');
   const [phoneNumber, setPhoneNumber] = useState('');
+  const [gender, setGender] = useState<ProfileGender>('men');
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [isRegistering, setIsRegistering] = useState(false);
 
@@ -58,7 +59,7 @@ export function LoginScreen({ navigation }: any) {
 
     setIsRegistering(true);
     try {
-      await userSession.registerWithMobile(phoneNumber);
+      await userSession.registerWithMobile(phoneNumber, gender);
       navigation.navigate('MainTabs');
     } catch (err: any) {
       Alert.alert('Registration Error', err?.message || 'Unable to register with this number.');
@@ -201,6 +202,44 @@ export function LoginScreen({ navigation }: any) {
                 {phoneError ? (
                   <Text style={styles.errorText}>{phoneError}</Text>
                 ) : null}
+
+                <Text style={[styles.label, { marginTop: 14, color: isDark ? '#ffffff' : '#09090b' }]}>Profile Photo</Text>
+                <View style={styles.genderRow}>
+                  <TouchableOpacity
+                    style={[
+                      styles.genderOption,
+                      {
+                        backgroundColor: isDark ? '#18181b' : '#f4f4f5',
+                        borderColor: gender === 'men' ? theme.colors.primary : (isDark ? '#27272a' : '#e4e4e7'),
+                      },
+                      gender === 'men' && styles.genderOptionActive,
+                    ]}
+                    onPress={() => setGender('men')}
+                    activeOpacity={0.8}
+                  >
+                    <Image source={getProfileAvatarSource('men')} style={styles.genderAvatar} />
+                    <Text style={[styles.genderText, { color: gender === 'men' ? theme.colors.primary : (isDark ? '#d4d4d8' : '#3f3f46') }]}>
+                      Men
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      styles.genderOption,
+                      {
+                        backgroundColor: isDark ? '#18181b' : '#f4f4f5',
+                        borderColor: gender === 'women' ? theme.colors.primary : (isDark ? '#27272a' : '#e4e4e7'),
+                      },
+                      gender === 'women' && styles.genderOptionActive,
+                    ]}
+                    onPress={() => setGender('women')}
+                    activeOpacity={0.8}
+                  >
+                    <Image source={getProfileAvatarSource('women')} style={styles.genderAvatar} />
+                    <Text style={[styles.genderText, { color: gender === 'women' ? theme.colors.primary : (isDark ? '#d4d4d8' : '#3f3f46') }]}>
+                      Women
+                    </Text>
+                  </TouchableOpacity>
+                </View>
               </View>
 
               <TouchableOpacity
@@ -588,6 +627,34 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: theme.colors.error,
     marginTop: 8,
+  },
+  genderRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  genderOption: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1.5,
+  },
+  genderOptionActive: {
+    backgroundColor: theme.colors.primary + '12',
+  },
+  genderAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+  },
+  genderText: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 13,
+    fontWeight: '600',
   },
   helpLinkText: {
     fontFamily: theme.typography.fontFamily,

@@ -176,7 +176,7 @@ export function MyReportsScreen({ navigation }: any) {
             style={[styles.profileAvatar, isDark && { borderColor: '#27272a' }]}
             onPress={() => navigation.navigate('ProfileTab')}
           >
-            <Image source={getProfileAvatarSource(session?.gender)} style={styles.profileAvatarImage} />
+            <Image source={getProfileAvatarSource(session?.gender, session?.photoUri)} style={styles.profileAvatarImage} />
           </TouchableOpacity>
         </View>
       </View>

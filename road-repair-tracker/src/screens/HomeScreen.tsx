@@ -134,7 +134,7 @@ export function HomeScreen({ navigation }: any) {
             style={[styles.avatarCircle, isDark && { borderColor: '#27272a' }]}
             onPress={() => navigation.navigate('ProfileTab')}
           >
-            <Image source={getProfileAvatarSource(session?.gender)} style={styles.avatarImage} />
+            <Image source={getProfileAvatarSource(session?.gender, session?.photoUri)} style={styles.avatarImage} />
           </TouchableOpacity>
         </View>
       </View>
@@ -145,10 +145,10 @@ export function HomeScreen({ navigation }: any) {
         <View style={[styles.welcomeCard, { backgroundColor: isDark ? '#000000' : '#ffffff', borderColor: isDark ? '#18181b' : '#e4e4e7' }]}>
           <View style={styles.welcomeTextGroup}>
             <Text style={[styles.welcomeTitle, { color: isDark ? '#ffffff' : '#09090b' }]}>
-              Hello, {session?.name || (session?.digits ? `Citizen ${session.digits}` : 'Rahul')} 👋
+              Hello, {session?.username || session?.name || 'Rahul'} 👋
             </Text>
             <Text style={[styles.welcomeSub, { color: isDark ? '#a1a1aa' : '#52525b' }]}>
-              Ward 8 Resident • Help report and track hazardous potholes, deep cracks, and road defects in your neighborhood.
+              {session?.address || 'Ward 8 Resident'} • Help report and track hazardous potholes, deep cracks, and road defects in your neighborhood.
             </Text>
           </View>
         </View>

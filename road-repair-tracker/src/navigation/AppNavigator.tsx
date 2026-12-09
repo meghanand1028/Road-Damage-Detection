@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { NavigationContainer, DefaultTheme, DarkTheme } from '@react-navigation/native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { View, StyleSheet, TouchableOpacity, Text } from 'react-native';
+import { ActivityIndicator, View, StyleSheet, TouchableOpacity, Text } from 'react-native';
+import { userSession } from '../services/userSession';
 
 import { HomeScreen } from '../screens/HomeScreen';
 import { ReportScreen } from '../screens/ReportScreen';
@@ -171,6 +172,27 @@ function AdminBottomTabs() {
 
 export function AppNavigator() {
   const { isDark } = useTheme();
+  const [initialRoute, setInitialRoute] = useState<'Login' | 'MainTabs' | 'AdminTabs' | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    userSession
+      .loadSession()
+      .then((session) => {
+        if (!mounted) return;
+        if (session?.token) {
+          setInitialRoute(session.role === 'admin' ? 'AdminTabs' : 'MainTabs');
+        } else {
+          setInitialRoute('Login');
+        }
+      })
+      .catch(() => {
+        if (mounted) setInitialRoute('Login');
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const customLightTheme = {
     ...DefaultTheme,
@@ -194,10 +216,25 @@ export function AppNavigator() {
     },
   };
 
+  if (!initialRoute) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: isDark ? '#000000' : '#ffffff',
+        }}
+      >
+        <ActivityIndicator size="large" color={theme.colors.primary} />
+      </View>
+    );
+  }
+
   return (
     <NavigationContainer theme={isDark ? customDarkTheme : customLightTheme}>
       <Stack.Navigator 
-        initialRouteName="Login"
+        initialRouteName={initialRoute}
         screenOptions={{
           headerStyle: { backgroundColor: isDark ? '#000000' : '#ffffff' },
           headerTintColor: isDark ? '#ffffff' : '#09090b',

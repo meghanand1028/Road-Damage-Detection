@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Image } from 'react-native';
+import { Alert, View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Image } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { theme } from '../../theme';
 import { useTheme } from '../context/ThemeContext';
 import { complaintsStore, Complaint } from '../services/complaintsStore';
+import { userSession } from '../services/userSession';
 
 export function AdminDashboardScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
@@ -66,6 +67,24 @@ export function AdminDashboardScreen({ navigation }: any) {
             onPress={() => navigation.navigate('MainTabs')}
           >
             <MaterialIcons name="swap-horiz" size={20} color={isDark ? '#ffffff' : theme.colors.secondary} />
+          </TouchableOpacity>
+          <TouchableOpacity 
+            style={[styles.swapBtn, isDark && { backgroundColor: '#18181b', borderColor: '#27272a' }]}
+            onPress={() => {
+              Alert.alert('Sign Out', 'Log out of DPW Admin account?', [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Log Out',
+                  style: 'destructive',
+                  onPress: async () => {
+                    await userSession.signOut();
+                    navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+                  },
+                },
+              ]);
+            }}
+          >
+            <MaterialIcons name="logout" size={19} color={theme.colors.error} />
           </TouchableOpacity>
           <TouchableOpacity 
             style={styles.profileBtn}

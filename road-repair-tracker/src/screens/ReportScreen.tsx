@@ -51,11 +51,11 @@ export function ReportScreen({ navigation, route }: any) {
   // Citizen Information state
   const activeSession = userSession.getSession();
   const [citizenName, setCitizenName] = useState(
-    activeSession?.name || (activeSession?.digits ? `Citizen ${activeSession.digits}` : 'Rahul Patil')
+    activeSession?.username || activeSession?.name || 'Rahul Patil'
   );
   const [citizenPhone, setCitizenPhone] = useState(activeSession?.phone || '+91 98230 45678');
   const [citizenEmail, setCitizenEmail] = useState(activeSession?.email || 'rahul.patil@civicportal.org');
-  const [citizenWard, setCitizenWard] = useState('Ward 8 • Panchavati, Nashik');
+  const [citizenWard, setCitizenWard] = useState(activeSession?.address || 'Ward 8 • Panchavati, Nashik');
   const [shareContact, setShareContact] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -486,7 +486,7 @@ export function ReportScreen({ navigation, route }: any) {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           
           <View style={[styles.citizenAvatar, isDark && { borderColor: '#27272a' }]}>
-            <Image source={getProfileAvatarSource(activeSession?.gender)} style={styles.citizenAvatarImage} />
+            <Image source={getProfileAvatarSource(activeSession?.gender, activeSession?.photoUri)} style={styles.citizenAvatarImage} />
           </View>
         </View>
       </View>

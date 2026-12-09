@@ -159,25 +159,32 @@ export function ProfileScreen({ navigation }: any) {
               activeOpacity={0.85}
             >
               <Image
-                source={getProfileAvatarSource(session?.gender)}
+                source={getProfileAvatarSource(session?.gender, session?.photoUri)}
                 style={styles.avatarImage}
               />
             </TouchableOpacity>
             <View style={{ flex: 1 }}>
               <View style={styles.nameRow}>
                 <Text style={[styles.userName, { color: isDark ? '#ffffff' : '#09090b' }]}>
-                  {session?.name || (session?.digits ? `Citizen ${session.digits}` : 'Rahul Patil')}
+                  {session?.username || session?.name || 'Rahul Patil'}
                 </Text>
                 <View style={styles.scoutBadge}>
                   <MaterialIcons name="verified" size={12} color={theme.colors.tertiary} />
-                  <Text style={styles.scoutBadgeText}>Verified Citizen</Text>
+                  <Text style={styles.scoutBadgeText}>
+                    {session?.role === 'admin' ? 'DPW Admin' : 'Verified User'}
+                  </Text>
                 </View>
               </View>
               <Text style={styles.userWard}>
-                {session?.id ? `ID: ${session.id}` : 'Ward 8 Resident • Panchavati, Nashik'}
+                {session?.address
+                  ? `${session.address}${session.age ? ` • Age ${session.age}` : ''}`
+                  : session?.id
+                  ? `ID: ${session.id}`
+                  : 'Ward 8 Resident • Panchavati, Nashik'}
               </Text>
               <Text style={[styles.userContact, { color: isDark ? '#a1a1aa' : '#52525b' }]}>
-                {session?.phone || '+91 98230 45678'}{session?.email ? ` • ${session.email}` : session?.id ? '' : ' • rahul.patil@civicportal.org'}
+                {[session?.phone, session?.email].filter(Boolean).join(' • ') ||
+                  '+91 98230 45678 • rahul.patil@civicportal.org'}
               </Text>
             </View>
           </View>
@@ -434,6 +441,31 @@ export function ProfileScreen({ navigation }: any) {
             </View>
           </View>
           <MaterialIcons name="arrow-forward" size={20} color={theme.colors.primary} />
+        </TouchableOpacity>
+
+        {/* Sign Out / Log Out Button */}
+        <TouchableOpacity
+          style={[
+            styles.signOutBtn,
+            { backgroundColor: isDark ? '#18181b' : '#fef2f2', borderColor: isDark ? '#7f1d1d' : '#fecaca' },
+          ]}
+          onPress={() => {
+            Alert.alert('Sign Out', 'Are you sure you want to log out of your account?', [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Log Out',
+                style: 'destructive',
+                onPress: async () => {
+                  await userSession.signOut();
+                  navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+                },
+              },
+            ]);
+          }}
+          activeOpacity={0.85}
+        >
+          <MaterialIcons name="logout" size={20} color={theme.colors.error} />
+          <Text style={styles.signOutText}>Sign Out / Log Out</Text>
         </TouchableOpacity>
 
         <View style={{ height: 60 }} />
@@ -1011,5 +1043,20 @@ const styles = StyleSheet.create({
     fontFamily: theme.typography.fontFamily,
     fontSize: 11,
     color: theme.colors.onSurfaceVariant,
+  },
+  signOutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    height: 48,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  signOutText: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 14,
+    fontWeight: '700',
+    color: theme.colors.error,
   }
 });

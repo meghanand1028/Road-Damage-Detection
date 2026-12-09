@@ -1,27 +1,86 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { db } from './firebase';
+import {
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signOut as firebaseSignOut,
+  updateProfile,
+} from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from 'firebase/firestore';
+import { auth, db } from './firebase';
 
 export type ProfileGender = 'men' | 'women';
+export type UserRole = 'user' | 'admin';
 
 export interface CitizenSession {
   id: string;
+  uid: string;
+  username: string;
+  age?: number;
+  address?: string;
   phone: string;
   digits?: string;
-  gender?: ProfileGender;
-  name?: string;
   email?: string;
+  authEmail: string;
+  gender: ProfileGender;
+  photoUri?: string;
+  role: UserRole;
+  token: string;
+  registeredAt: string;
+  // Kept for display compatibility
+  name?: string;
+}
+
+export interface SignUpPayload {
+  username: string;
+  age: number;
+  address: string;
+  digits?: string;
+  email?: string;
+  password: string;
+  gender?: ProfileGender;
+  photoUri?: string;
+  role?: UserRole;
+}
+
+export interface SignInPayload {
+  identifier: string; // username, email, or 10-digit/+91 mobile
+  password: string;
+  role: UserRole;
+}
+
+interface DirectoryEntry {
+  uid: string;
+  username: string;
+  usernameLower: string;
+  digits?: string;
+  email?: string;
+  authEmail: string;
+  age?: number;
+  address?: string;
+  phone: string;
+  gender: ProfileGender;
+  photoUri?: string;
+  role: UserRole;
   registeredAt: string;
 }
 
+const SESSION_STORAGE_KEY = '@civicroad_citizen_session';
+const TOKEN_STORAGE_KEY = '@civicroad_auth_token';
+const DIRECTORY_STORAGE_KEY = '@civicroad_user_directory';
+const USERS_COL = 'users';
+
 const MEN_AVATAR = require('../../assets/avatar-men.png');
 const WOMEN_AVATAR = require('../../assets/avatar-women.png');
-
-export function getProfileAvatarSource(gender?: ProfileGender) {
-  return gender === 'women' ? WOMEN_AVATAR : MEN_AVATAR;
-}
-
-const SESSION_STORAGE_KEY = '@civicroad_citizen_session';
 
 let currentSession: CitizenSession | null = null;
 const listeners = new Set<() => void>();
@@ -30,12 +89,153 @@ function notifyListeners() {
   listeners.forEach((listener) => listener());
 }
 
+export function getProfileAvatarSource(gender?: ProfileGender, photoUri?: string) {
+  if (photoUri) {
+    return { uri: photoUri };
+  }
+  return gender === 'women' ? WOMEN_AVATAR : MEN_AVATAR;
+}
+
 export function isValidIndianMobile(digits: string): boolean {
   return /^\d{10}$/.test(digits) && !/^0{10}$/.test(digits);
 }
 
+export function isValidEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+}
+
 export function formatIndianPhone(digits: string): string {
   return `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`;
+}
+
+function normalizePhoneDigits(raw: string): string | null {
+  const cleaned = raw.replace(/[\s\-()]/g, '');
+  if (/^\+91\d{10}$/.test(cleaned)) {
+    return cleaned.slice(3);
+  }
+  if (/^91\d{10}$/.test(cleaned)) {
+    return cleaned.slice(2);
+  }
+  if (/^\d{10}$/.test(cleaned)) {
+    return cleaned;
+  }
+  return null;
+}
+
+function mapFirebaseAuthError(error: any): string {
+  const code = error?.code as string | undefined;
+  switch (code) {
+    case 'auth/email-already-in-use':
+      return 'An account with this email or mobile number already exists.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/weak-password':
+      return 'Password must be at least 6 characters long.';
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+    case 'auth/invalid-credential':
+      return 'Invalid username, email/mobile, or password.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Please wait a moment and try again.';
+    case 'auth/network-request-failed':
+      return 'Network error. Please check your internet connection.';
+    case 'auth/operation-not-allowed':
+    case 'auth/configuration-not-found':
+      return 'Email/Password sign-in is not enabled in Firebase Authentication yet.';
+    default:
+      return error?.message || 'Authentication failed. Please try again.';
+  }
+}
+
+async function readDirectory(): Promise<DirectoryEntry[]> {
+  try {
+    const raw = await AsyncStorage.getItem(DIRECTORY_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as DirectoryEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveDirectoryEntry(entry: DirectoryEntry): Promise<void> {
+  try {
+    const list = await readDirectory();
+    const filtered = list.filter(
+      (item) => item.uid !== entry.uid && item.authEmail !== entry.authEmail
+    );
+    filtered.push(entry);
+    await AsyncStorage.setItem(DIRECTORY_STORAGE_KEY, JSON.stringify(filtered));
+  } catch {
+    // Ignore local cache write errors
+  }
+}
+
+async function persistSession(session: CitizenSession): Promise<void> {
+  currentSession = session;
+  notifyListeners();
+  await Promise.all([
+    AsyncStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session)).catch(() => {}),
+    AsyncStorage.setItem(TOKEN_STORAGE_KEY, session.token).catch(() => {}),
+  ]);
+}
+
+async function resolveIdentifierToAuthEmail(
+  rawIdentifier: string
+): Promise<{ authEmail: string; cachedProfile?: DirectoryEntry }> {
+  const identifier = rawIdentifier.trim();
+  if (!identifier) {
+    throw new Error('Please enter your username, email, or mobile number.');
+  }
+
+  // 1. Direct email
+  if (identifier.includes('@')) {
+    const normalizedEmail = identifier.toLowerCase();
+    const localMatch = (await readDirectory()).find(
+      (u) => u.email?.toLowerCase() === normalizedEmail || u.authEmail === normalizedEmail
+    );
+    return { authEmail: normalizedEmail, cachedProfile: localMatch };
+  }
+
+  // 2. 10-digit or +91 mobile number
+  const digits = normalizePhoneDigits(identifier);
+  if (digits) {
+    try {
+      const q = query(collection(db, USERS_COL), where('digits', '==', digits), limit(1));
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        const data = snap.docs[0].data() as DirectoryEntry;
+        return { authEmail: data.authEmail, cachedProfile: data };
+      }
+    } catch {
+      // Fall back to local directory or synthetic mobile email
+    }
+
+    const localMatch = (await readDirectory()).find((u) => u.digits === digits);
+    if (localMatch) {
+      return { authEmail: localMatch.authEmail, cachedProfile: localMatch };
+    }
+
+    return { authEmail: `${digits}@phone.civicroad.app` };
+  }
+
+  // 3. Username lookup
+  const usernameLower = identifier.toLowerCase();
+  try {
+    const q = query(collection(db, USERS_COL), where('usernameLower', '==', usernameLower), limit(1));
+    const snap = await getDocs(q);
+    if (!snap.empty) {
+      const data = snap.docs[0].data() as DirectoryEntry;
+      return { authEmail: data.authEmail, cachedProfile: data };
+    }
+  } catch {
+    // Fall back to local directory
+  }
+
+  const localMatch = (await readDirectory()).find((u) => u.usernameLower === usernameLower);
+  if (localMatch) {
+    return { authEmail: localMatch.authEmail, cachedProfile: localMatch };
+  }
+
+  throw new Error('No account found for that username. Please check or create an account.');
 }
 
 export const userSession = {
@@ -53,10 +253,21 @@ export const userSession = {
   async loadSession(): Promise<CitizenSession | null> {
     if (currentSession) return currentSession;
     try {
-      const raw = await AsyncStorage.getItem(SESSION_STORAGE_KEY);
-      if (raw) {
-        currentSession = JSON.parse(raw) as CitizenSession;
-        notifyListeners();
+      const [rawSession, storedToken] = await Promise.all([
+        AsyncStorage.getItem(SESSION_STORAGE_KEY),
+        AsyncStorage.getItem(TOKEN_STORAGE_KEY),
+      ]);
+      if (rawSession) {
+        const parsed = JSON.parse(rawSession) as CitizenSession;
+        const freshToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => null) : null;
+        const token = freshToken || parsed.token || storedToken || '';
+        if (token) {
+          currentSession = { ...parsed, token };
+          if (freshToken && freshToken !== parsed.token) {
+            await AsyncStorage.setItem(TOKEN_STORAGE_KEY, freshToken).catch(() => {});
+          }
+          notifyListeners();
+        }
       }
     } catch {
       // Ignore storage read errors
@@ -64,35 +275,119 @@ export const userSession = {
     return currentSession;
   },
 
-  async registerWithMobile(rawDigits: string, gender: ProfileGender = 'men'): Promise<CitizenSession> {
-    const digits = rawDigits.replace(/\D/g, '');
-    if (!isValidIndianMobile(digits)) {
+  /** Returns the active JWT token (refreshing from Firebase Auth when available) for API requests. */
+  async getAuthToken(forceRefresh = false): Promise<string | null> {
+    if (auth.currentUser) {
+      try {
+        const token = await auth.currentUser.getIdToken(forceRefresh);
+        if (currentSession && token !== currentSession.token) {
+          currentSession = { ...currentSession, token };
+          await AsyncStorage.setItem(TOKEN_STORAGE_KEY, token).catch(() => {});
+        }
+        return token;
+      } catch {
+        // Fall through to cached token
+      }
+    }
+    if (currentSession?.token) return currentSession.token;
+    return AsyncStorage.getItem(TOKEN_STORAGE_KEY).catch(() => null);
+  },
+
+  /** Returns Authorization header with the stored JWT token for backend/API calls. */
+  async getAuthHeaders(): Promise<Record<string, string>> {
+    const token = await this.getAuthToken();
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  },
+
+  /** Creates a Firebase Auth user, retrieves the JWT token, and stores full profile + token. */
+  async signUp(payload: SignUpPayload): Promise<CitizenSession> {
+    const username = payload.username.trim();
+    const address = payload.address.trim();
+    const digits = payload.digits?.replace(/\D/g, '') || '';
+    const email = payload.email?.trim().toLowerCase() || '';
+    const gender: ProfileGender = payload.gender || 'men';
+    const role: UserRole = payload.role || 'user';
+
+    if (!username) {
+      throw new Error('Please enter a username.');
+    }
+    if (!Number.isFinite(payload.age) || payload.age < 13 || payload.age > 120) {
+      throw new Error('Please enter a valid age (13–120).');
+    }
+    if (!address) {
+      throw new Error('Please enter your area or address.');
+    }
+    if (!digits && !email) {
+      throw new Error('Please provide a mobile number or email address.');
+    }
+    if (digits && !isValidIndianMobile(digits)) {
       throw new Error('Please enter a valid 10-digit mobile number.');
     }
+    if (email && !isValidEmail(email)) {
+      throw new Error('Please enter a valid email address.');
+    }
+    if (!payload.password || payload.password.length < 6) {
+      throw new Error('Password must be at least 6 characters.');
+    }
 
-    const id = `+91${digits}`;
-    const session: CitizenSession = {
-      id,
-      phone: formatIndianPhone(digits),
-      digits,
+    const authEmail = email || `${digits}@phone.civicroad.app`;
+    const phone = digits ? formatIndianPhone(digits) : '';
+
+    let credential;
+    try {
+      credential = await createUserWithEmailAndPassword(auth, authEmail, payload.password);
+      await updateProfile(credential.user, { displayName: username }).catch(() => {});
+    } catch (err) {
+      throw new Error(mapFirebaseAuthError(err));
+    }
+
+    const token = await credential.user.getIdToken();
+    const registeredAt = new Date().toISOString();
+    const uid = credential.user.uid;
+
+    const directoryEntry: DirectoryEntry = {
+      uid,
+      username,
+      usernameLower: username.toLowerCase(),
+      digits: digits || undefined,
+      email: email || undefined,
+      authEmail,
+      age: payload.age,
+      address,
+      phone,
       gender,
-      registeredAt: new Date().toISOString(),
+      photoUri: payload.photoUri,
+      role,
+      registeredAt,
     };
 
-    currentSession = session;
-    notifyListeners();
+    const session: CitizenSession = {
+      id: digits ? `+91${digits}` : uid,
+      uid,
+      username,
+      name: username,
+      age: payload.age,
+      address,
+      phone,
+      digits: digits || undefined,
+      email: email || undefined,
+      authEmail,
+      gender,
+      photoUri: payload.photoUri,
+      role,
+      token,
+      registeredAt,
+    };
 
-    await AsyncStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session)).catch(() => {});
+    await saveDirectoryEntry(directoryEntry);
+    await persistSession(session);
 
-    // Recognize/register the citizen ID in Firestore in the background
+    // Save user profile to Firestore with active Firebase Auth token
     setDoc(
-      doc(db, 'citizens', id),
+      doc(db, USERS_COL, uid),
       {
-        id,
-        phone: session.phone,
-        digits,
-        gender,
-        registeredAt: session.registeredAt,
+        ...directoryEntry,
+        createdAt: registeredAt,
         lastActiveAt: serverTimestamp(),
       },
       { merge: true }
@@ -101,47 +396,121 @@ export const userSession = {
     return session;
   },
 
-  async setGender(gender: ProfileGender): Promise<void> {
-    if (!currentSession) {
-      currentSession = {
-        id: '+919823045678',
-        phone: '+91 98230 45678',
-        digits: '9823045678',
-        gender,
-        registeredAt: new Date().toISOString(),
-      };
-    } else {
-      currentSession = { ...currentSession, gender };
+  /** Verifies credentials via Firebase Auth, stores JWT token, and loads user profile. */
+  async signIn(payload: SignInPayload): Promise<CitizenSession> {
+    if (!payload.password) {
+      throw new Error('Please enter your password.');
     }
-    notifyListeners();
 
-    await AsyncStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(currentSession)).catch(() => {});
-    if (currentSession.id) {
+    const { authEmail, cachedProfile } = await resolveIdentifierToAuthEmail(payload.identifier);
+
+    let credential;
+    try {
+      credential = await signInWithEmailAndPassword(auth, authEmail, payload.password);
+    } catch (err) {
+      throw new Error(mapFirebaseAuthError(err));
+    }
+
+    const token = await credential.user.getIdToken();
+    const uid = credential.user.uid;
+
+    let profileData: Partial<DirectoryEntry> | undefined = cachedProfile;
+    try {
+      const snap = await getDoc(doc(db, USERS_COL, uid));
+      if (snap.exists()) {
+        profileData = snap.data() as DirectoryEntry;
+      }
+    } catch {
+      // Fall back to cached directory profile
+    }
+
+    const username =
+      profileData?.username ||
+      credential.user.displayName ||
+      authEmail.split('@')[0];
+    const digits = profileData?.digits;
+    const phone = profileData?.phone || (digits ? formatIndianPhone(digits) : '');
+    const gender: ProfileGender = profileData?.gender || 'men';
+    const registeredAt = profileData?.registeredAt || new Date().toISOString();
+
+    const session: CitizenSession = {
+      id: digits ? `+91${digits}` : uid,
+      uid,
+      username,
+      name: username,
+      age: profileData?.age,
+      address: profileData?.address,
+      phone,
+      digits,
+      email: profileData?.email || (!authEmail.endsWith('@phone.civicroad.app') ? authEmail : undefined),
+      authEmail,
+      gender,
+      photoUri: profileData?.photoUri,
+      role: payload.role,
+      token,
+      registeredAt,
+    };
+
+    await saveDirectoryEntry({
+      uid,
+      username,
+      usernameLower: username.toLowerCase(),
+      digits,
+      email: session.email,
+      authEmail,
+      age: session.age,
+      address: session.address,
+      phone,
+      gender,
+      photoUri: session.photoUri,
+      role: payload.role,
+      registeredAt,
+    });
+    await persistSession(session);
+
+    setDoc(
+      doc(db, USERS_COL, uid),
+      { role: payload.role, lastActiveAt: serverTimestamp() },
+      { merge: true }
+    ).catch(() => {});
+
+    return session;
+  },
+
+  async setGender(gender: ProfileGender): Promise<void> {
+    if (!currentSession) return;
+    const updated: CitizenSession = { ...currentSession, gender, photoUri: undefined };
+    await persistSession(updated);
+    if (updated.uid) {
       setDoc(
-        doc(db, 'citizens', currentSession.id),
-        { gender, lastActiveAt: serverTimestamp() },
+        doc(db, USERS_COL, updated.uid),
+        { gender, photoUri: null, lastActiveAt: serverTimestamp() },
         { merge: true }
       ).catch(() => {});
     }
   },
 
-  async setGoogleSession(user: {
-    uid: string;
-    displayName?: string | null;
-    email?: string | null;
-  }): Promise<CitizenSession> {
-    const session: CitizenSession = {
-      id: user.uid,
-      phone: currentSession?.phone || '',
-      name: user.displayName || undefined,
-      email: user.email || undefined,
-      registeredAt: new Date().toISOString(),
-    };
+  async updateProfilePhoto(photoUri: string): Promise<void> {
+    if (!currentSession) return;
+    const updated: CitizenSession = { ...currentSession, photoUri };
+    await persistSession(updated);
+    if (updated.uid) {
+      setDoc(
+        doc(db, USERS_COL, updated.uid),
+        { photoUri, lastActiveAt: serverTimestamp() },
+        { merge: true }
+      ).catch(() => {});
+    }
+  },
 
-    currentSession = session;
+  /** Signs out from Firebase Auth and clears stored JWT token and session. */
+  async signOut(): Promise<void> {
+    await firebaseSignOut(auth).catch(() => {});
+    currentSession = null;
     notifyListeners();
-
-    await AsyncStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session)).catch(() => {});
-    return session;
+    await Promise.all([
+      AsyncStorage.removeItem(SESSION_STORAGE_KEY).catch(() => {}),
+      AsyncStorage.removeItem(TOKEN_STORAGE_KEY).catch(() => {}),
+    ]);
   },
 };

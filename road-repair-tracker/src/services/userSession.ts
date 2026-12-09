@@ -1,6 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   createUserWithEmailAndPassword,
+  GoogleAuthProvider,
+  sendPasswordResetEmail,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
   updateProfile,
@@ -36,8 +39,19 @@ export interface CitizenSession {
   role: UserRole;
   token: string;
   registeredAt: string;
-  // Kept for display compatibility
   name?: string;
+}
+
+export interface RegisteredUserSummary {
+  uid: string;
+  username: string;
+  age?: number;
+  address?: string;
+  phone: string;
+  email?: string;
+  gender: ProfileGender;
+  photoUri?: string;
+  registeredAt: string;
 }
 
 export interface SignUpPayload {
@@ -141,7 +155,7 @@ function mapFirebaseAuthError(error: any): string {
       return 'Network error. Please check your internet connection.';
     case 'auth/operation-not-allowed':
     case 'auth/configuration-not-found':
-      return 'Email/Password sign-in is not enabled in Firebase Authentication yet.';
+      return 'This sign-in method is not enabled in Firebase Authentication yet.';
     default:
       return error?.message || 'Authentication failed. Please try again.';
   }
@@ -176,6 +190,41 @@ async function persistSession(session: CitizenSession): Promise<void> {
     AsyncStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session)).catch(() => {}),
     AsyncStorage.setItem(TOKEN_STORAGE_KEY, session.token).catch(() => {}),
   ]);
+}
+
+async function assertUniqueUserIdentifiers(
+  usernameLower: string,
+  digits: string
+): Promise<void> {
+  const localDir = await readDirectory();
+  if (localDir.some((u) => u.usernameLower === usernameLower)) {
+    throw new Error('This username is already taken. Please choose another.');
+  }
+  if (digits && localDir.some((u) => u.digits === digits)) {
+    throw new Error('An account with this mobile number already exists.');
+  }
+
+  try {
+    const unameSnap = await getDocs(
+      query(collection(db, USERS_COL), where('usernameLower', '==', usernameLower), limit(1))
+    );
+    if (!unameSnap.empty) {
+      throw new Error('This username is already taken. Please choose another.');
+    }
+    if (digits) {
+      const phoneSnap = await getDocs(
+        query(collection(db, USERS_COL), where('digits', '==', digits), limit(1))
+      );
+      if (!phoneSnap.empty) {
+        throw new Error('An account with this mobile number already exists.');
+      }
+    }
+  } catch (err: any) {
+    if (err?.message?.includes('already')) {
+      throw err;
+    }
+    // Ignore network read error when offline
+  }
 }
 
 async function resolveIdentifierToAuthEmail(
@@ -238,6 +287,21 @@ async function resolveIdentifierToAuthEmail(
   throw new Error('No account found for that username. Please check or create an account.');
 }
 
+function assertRoleMatch(accountRole: UserRole | undefined, requestedRole: UserRole): UserRole {
+  const resolvedRole: UserRole = accountRole || 'user';
+  if (resolvedRole !== requestedRole) {
+    if (resolvedRole === 'user') {
+      throw new Error(
+        'Access denied: User accounts cannot sign in to the DPW Admin portal.'
+      );
+    }
+    throw new Error(
+      'Access denied: DPW Admin accounts cannot sign in to the User portal.'
+    );
+  }
+  return resolvedRole;
+}
+
 export const userSession = {
   getSession(): CitizenSession | null {
     return currentSession;
@@ -259,7 +323,9 @@ export const userSession = {
       ]);
       if (rawSession) {
         const parsed = JSON.parse(rawSession) as CitizenSession;
-        const freshToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => null) : null;
+        const freshToken = auth.currentUser
+          ? await auth.currentUser.getIdToken().catch(() => null)
+          : null;
         const token = freshToken || parsed.token || storedToken || '';
         if (token) {
           currentSession = { ...parsed, token };
@@ -330,6 +396,8 @@ export const userSession = {
       throw new Error('Password must be at least 6 characters.');
     }
 
+    await assertUniqueUserIdentifiers(username.toLowerCase(), digits);
+
     const authEmail = email || `${digits}@phone.civicroad.app`;
     const phone = digits ? formatIndianPhone(digits) : '';
 
@@ -382,7 +450,6 @@ export const userSession = {
     await saveDirectoryEntry(directoryEntry);
     await persistSession(session);
 
-    // Save user profile to Firestore with active Firebase Auth token
     setDoc(
       doc(db, USERS_COL, uid),
       {
@@ -396,7 +463,7 @@ export const userSession = {
     return session;
   },
 
-  /** Verifies credentials via Firebase Auth, stores JWT token, and loads user profile. */
+  /** Verifies credentials via Firebase Auth, enforces strict role separation, and stores JWT token. */
   async signIn(payload: SignInPayload): Promise<CitizenSession> {
     if (!payload.password) {
       throw new Error('Please enter your password.');
@@ -411,9 +478,7 @@ export const userSession = {
       throw new Error(mapFirebaseAuthError(err));
     }
 
-    const token = await credential.user.getIdToken();
     const uid = credential.user.uid;
-
     let profileData: Partial<DirectoryEntry> | undefined = cachedProfile;
     try {
       const snap = await getDoc(doc(db, USERS_COL, uid));
@@ -424,10 +489,16 @@ export const userSession = {
       // Fall back to cached directory profile
     }
 
+    try {
+      assertRoleMatch(profileData?.role, payload.role);
+    } catch (roleError) {
+      await firebaseSignOut(auth).catch(() => {});
+      throw roleError;
+    }
+
+    const token = await credential.user.getIdToken();
     const username =
-      profileData?.username ||
-      credential.user.displayName ||
-      authEmail.split('@')[0];
+      profileData?.username || credential.user.displayName || authEmail.split('@')[0];
     const digits = profileData?.digits;
     const phone = profileData?.phone || (digits ? formatIndianPhone(digits) : '');
     const gender: ProfileGender = profileData?.gender || 'men';
@@ -442,7 +513,9 @@ export const userSession = {
       address: profileData?.address,
       phone,
       digits,
-      email: profileData?.email || (!authEmail.endsWith('@phone.civicroad.app') ? authEmail : undefined),
+      email:
+        profileData?.email ||
+        (!authEmail.endsWith('@phone.civicroad.app') ? authEmail : undefined),
       authEmail,
       gender,
       photoUri: profileData?.photoUri,
@@ -470,15 +543,184 @@ export const userSession = {
 
     setDoc(
       doc(db, USERS_COL, uid),
-      { role: payload.role, lastActiveAt: serverTimestamp() },
+      { lastActiveAt: serverTimestamp() },
       { merge: true }
     ).catch(() => {});
 
     return session;
   },
 
+  /** Authenticates with Google ID token via Firebase Auth, enforcing strict role separation. */
+  async signInWithGoogle(
+    idToken: string,
+    role: UserRole,
+    profileOverrides?: { gender?: ProfileGender; photoUri?: string }
+  ): Promise<CitizenSession> {
+    let credential;
+    try {
+      const googleCred = GoogleAuthProvider.credential(idToken);
+      credential = await signInWithCredential(auth, googleCred);
+    } catch (err) {
+      throw new Error(mapFirebaseAuthError(err));
+    }
+
+    const user = credential.user;
+    const uid = user.uid;
+    const authEmail = (user.email || `${uid}@google.civicroad.app`).toLowerCase();
+
+    let existingProfile: Partial<DirectoryEntry> | undefined;
+    try {
+      const snap = await getDoc(doc(db, USERS_COL, uid));
+      if (snap.exists()) {
+        existingProfile = snap.data() as DirectoryEntry;
+      }
+    } catch {
+      // Check local directory fallback
+      existingProfile = (await readDirectory()).find((u) => u.uid === uid);
+    }
+
+    if (existingProfile?.role) {
+      try {
+        assertRoleMatch(existingProfile.role, role);
+      } catch (roleError) {
+        await firebaseSignOut(auth).catch(() => {});
+        throw roleError;
+      }
+    }
+
+    const token = await user.getIdToken();
+    const username =
+      existingProfile?.username || user.displayName || authEmail.split('@')[0];
+    const gender: ProfileGender =
+      existingProfile?.gender || profileOverrides?.gender || 'men';
+    const photoUri =
+      existingProfile?.photoUri || profileOverrides?.photoUri || user.photoURL || undefined;
+    const registeredAt = existingProfile?.registeredAt || new Date().toISOString();
+
+    const directoryEntry: DirectoryEntry = {
+      uid,
+      username,
+      usernameLower: username.toLowerCase(),
+      digits: existingProfile?.digits,
+      email: user.email || existingProfile?.email,
+      authEmail,
+      age: existingProfile?.age,
+      address: existingProfile?.address,
+      phone: existingProfile?.phone || '',
+      gender,
+      photoUri,
+      role,
+      registeredAt,
+    };
+
+    const session: CitizenSession = {
+      id: existingProfile?.digits ? `+91${existingProfile.digits}` : uid,
+      uid,
+      username,
+      name: username,
+      age: existingProfile?.age,
+      address: existingProfile?.address,
+      phone: existingProfile?.phone || '',
+      digits: existingProfile?.digits,
+      email: user.email || existingProfile?.email,
+      authEmail,
+      gender,
+      photoUri,
+      role,
+      token,
+      registeredAt,
+    };
+
+    await saveDirectoryEntry(directoryEntry);
+    await persistSession(session);
+
+    setDoc(
+      doc(db, USERS_COL, uid),
+      {
+        ...directoryEntry,
+        createdAt: registeredAt,
+        lastActiveAt: serverTimestamp(),
+      },
+      { merge: true }
+    ).catch(() => {});
+
+    return session;
+  },
+
+  /** Sends a Firebase password reset email for an account with a real email address. */
+  async sendPasswordReset(rawIdentifier: string): Promise<string> {
+    const { authEmail, cachedProfile } = await resolveIdentifierToAuthEmail(rawIdentifier);
+    const targetEmail = cachedProfile?.email || authEmail;
+    if (!targetEmail || targetEmail.endsWith('@phone.civicroad.app')) {
+      throw new Error(
+        'This account was created with mobile number only and has no email for password reset.'
+      );
+    }
+
+    try {
+      await sendPasswordResetEmail(auth, targetEmail);
+      return targetEmail;
+    } catch (err) {
+      throw new Error(mapFirebaseAuthError(err));
+    }
+  },
+
+  /**
+   * Read-only list of registered User accounts for DPW Admin inspection.
+   * Admins can view user account details but cannot modify or delete them.
+   */
+  async fetchUsersForAdmin(): Promise<RegisteredUserSummary[]> {
+    if (currentSession?.role !== 'admin') {
+      throw new Error('Unauthorized: Only DPW Admins can view user account directory.');
+    }
+
+    const byUid = new Map<string, RegisteredUserSummary>();
+
+    try {
+      const q = query(collection(db, USERS_COL), where('role', '==', 'user'));
+      const snap = await getDocs(q);
+      snap.docs.forEach((d) => {
+        const data = d.data() as DirectoryEntry;
+        byUid.set(d.id, {
+          uid: data.uid || d.id,
+          username: data.username,
+          age: data.age,
+          address: data.address,
+          phone: data.phone || '',
+          email: data.email,
+          gender: data.gender || 'men',
+          photoUri: data.photoUri,
+          registeredAt: data.registeredAt || '',
+        });
+      });
+    } catch {
+      // Fall back to local directory
+    }
+
+    const localUsers = (await readDirectory()).filter((u) => u.role === 'user');
+    localUsers.forEach((u) => {
+      if (!byUid.has(u.uid)) {
+        byUid.set(u.uid, {
+          uid: u.uid,
+          username: u.username,
+          age: u.age,
+          address: u.address,
+          phone: u.phone || '',
+          email: u.email,
+          gender: u.gender || 'men',
+          photoUri: u.photoUri,
+          registeredAt: u.registeredAt || '',
+        });
+      }
+    });
+
+    return Array.from(byUid.values()).sort((a, b) =>
+      b.registeredAt.localeCompare(a.registeredAt)
+    );
+  },
+
   async setGender(gender: ProfileGender): Promise<void> {
-    if (!currentSession) return;
+    if (!currentSession || currentSession.role !== 'user') return;
     const updated: CitizenSession = { ...currentSession, gender, photoUri: undefined };
     await persistSession(updated);
     if (updated.uid) {
@@ -491,7 +733,7 @@ export const userSession = {
   },
 
   async updateProfilePhoto(photoUri: string): Promise<void> {
-    if (!currentSession) return;
+    if (!currentSession || currentSession.role !== 'user') return;
     const updated: CitizenSession = { ...currentSession, photoUri };
     await persistSession(updated);
     if (updated.uid) {

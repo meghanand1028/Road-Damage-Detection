@@ -133,17 +133,10 @@ export function ProfileScreen({ navigation }: any) {
       <View style={[styles.header, { backgroundColor: isDark ? '#000000' : '#ffffff', borderBottomColor: isDark ? '#18181b' : '#e4e4e7' }]}>
         <View style={styles.headerLeft}>
           <Text style={[styles.headerTitle, { color: isDark ? '#ffffff' : '#09090b' }]}>User Profile</Text>
-          <Text style={[styles.headerSubtitle, { color: isDark ? '#a1a1aa' : '#52525b' }]}>Citizen Account & Report Management</Text>
+          <Text style={[styles.headerSubtitle, { color: isDark ? '#a1a1aa' : '#52525b' }]}>Account & Report Management</Text>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <HamburgerMenu />
-          <TouchableOpacity 
-            style={[styles.switchAdminHeaderBtn, isDark && { backgroundColor: '#18181b', borderColor: '#27272a' }]}
-            onPress={() => navigation.navigate('AdminTabs')}
-          >
-            <MaterialIcons name="swap-horiz" size={18} color={theme.colors.primary} />
-            <Text style={styles.switchAdminHeaderText}>Admin</Text>
-          </TouchableOpacity>
         </View>
       </View>
 
@@ -426,23 +419,6 @@ export function ProfileScreen({ navigation }: any) {
           </View>
         </View>
 
-        {/* Switch to Admin Mode Button */}
-        <TouchableOpacity 
-          style={[styles.adminSwitchCard, { backgroundColor: isDark ? '#000000' : '#ffffff', borderColor: isDark ? '#18181b' : '#e4e4e7' }]}
-          onPress={() => navigation.navigate('AdminTabs')}
-        >
-          <View style={styles.adminSwitchLeft}>
-            <View style={styles.adminIconBox}>
-              <MaterialIcons name="admin-panel-settings" size={24} color={theme.colors.onPrimary} />
-            </View>
-            <View>
-              <Text style={[styles.adminSwitchTitle, { color: isDark ? '#ffffff' : '#09090b' }]}>DPW Operations Admin Plane</Text>
-              <Text style={[styles.adminSwitchSub, { color: isDark ? '#a1a1aa' : '#52525b' }]}>Access contractor dispatch & complaints inbox</Text>
-            </View>
-          </View>
-          <MaterialIcons name="arrow-forward" size={20} color={theme.colors.primary} />
-        </TouchableOpacity>
-
         {/* Sign Out / Log Out Button */}
         <TouchableOpacity
           style={[
@@ -457,7 +433,6 @@ export function ProfileScreen({ navigation }: any) {
                 style: 'destructive',
                 onPress: async () => {
                   await userSession.signOut();
-                  navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
                 },
               },
             ]);
@@ -502,23 +477,6 @@ const styles = StyleSheet.create({
     fontFamily: theme.typography.fontFamily,
     fontSize: 11,
     color: theme.colors.onSurfaceVariant,
-  },
-  switchAdminHeaderBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: theme.colors.surfaceContainerLow,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: theme.colors.outlineVariant,
-  },
-  switchAdminHeaderText: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 11,
-    fontWeight: '700',
-    color: theme.colors.primary,
   },
   scrollContent: {
     padding: theme.spacing.gutter,
@@ -1008,41 +966,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: theme.colors.onSurfaceVariant,
     marginTop: 2,
-  },
-  adminSwitchCard: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: theme.colors.surfaceContainerLowest,
-    borderRadius: 14,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: theme.colors.primary + '40',
-  },
-  adminSwitchLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    flex: 1,
-  },
-  adminIconBox: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: theme.colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  adminSwitchTitle: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 13,
-    fontWeight: '700',
-    color: theme.colors.onSurface,
-  },
-  adminSwitchSub: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 11,
-    color: theme.colors.onSurfaceVariant,
   },
   signOutBtn: {
     flexDirection: 'row',

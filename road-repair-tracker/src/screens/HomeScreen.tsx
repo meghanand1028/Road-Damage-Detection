@@ -122,14 +122,6 @@ export function HomeScreen({ navigation }: any) {
           </View>
         </View>
         <View style={styles.headerRight}>
-
-          <TouchableOpacity 
-            style={[styles.switchAdminBtn, isDark && { backgroundColor: '#18181b', borderColor: '#27272a' }]}
-            onPress={() => navigation.navigate('AdminTabs')}
-          >
-            <MaterialIcons name="admin-panel-settings" size={15} color={theme.colors.primary} />
-            <Text style={styles.switchAdminBtnText}>Admin Plane</Text>
-          </TouchableOpacity>
           <TouchableOpacity 
             style={[styles.avatarCircle, isDark && { borderColor: '#27272a' }]}
             onPress={() => navigation.navigate('ProfileTab')}
@@ -162,7 +154,7 @@ export function HomeScreen({ navigation }: any) {
             <View style={{ flex: 1 }}>
               <Text style={[styles.reportHeroTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>Spotted a Road Hazard?</Text>
               <Text style={[styles.reportHeroSub, { color: isDark ? '#94a3b8' : '#475569' }]}>
-                Send a geo-tagged complaint directly to the DPW Admin Plane with exact spot coordinates.
+                Submit a geo-tagged road hazard report with exact GPS coordinates for municipal repair.
               </Text>
             </View>
           </View>
@@ -369,23 +361,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  switchAdminBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: theme.colors.primaryFixed,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: theme.colors.primary + '30',
-  },
-  switchAdminBtnText: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 11,
-    fontWeight: '700',
-    color: theme.colors.primary,
   },
   avatarCircle: {
     width: 36,

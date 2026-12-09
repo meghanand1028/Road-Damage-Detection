@@ -61,12 +61,11 @@ export function AdminDashboardScreen({ navigation }: any) {
           </View>
         </View>
         <View style={styles.headerRight}>
-
           <TouchableOpacity 
             style={[styles.swapBtn, isDark && { backgroundColor: '#18181b', borderColor: '#27272a' }]}
-            onPress={() => navigation.navigate('MainTabs')}
+            onPress={() => navigation.navigate('AdminUsers')}
           >
-            <MaterialIcons name="swap-horiz" size={20} color={isDark ? '#ffffff' : theme.colors.secondary} />
+            <MaterialIcons name="group" size={20} color={isDark ? '#ffffff' : theme.colors.primary} />
           </TouchableOpacity>
           <TouchableOpacity 
             style={[styles.swapBtn, isDark && { backgroundColor: '#18181b', borderColor: '#27272a' }]}
@@ -78,7 +77,6 @@ export function AdminDashboardScreen({ navigation }: any) {
                   style: 'destructive',
                   onPress: async () => {
                     await userSession.signOut();
-                    navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
                   },
                 },
               ]);

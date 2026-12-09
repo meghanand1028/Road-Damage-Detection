@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -15,6 +17,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import * as WebBrowser from 'expo-web-browser';
+import * as Google from 'expo-auth-session/providers/google';
 import { theme } from '../../theme';
 import { useTheme } from '../context/ThemeContext';
 import {
@@ -26,16 +30,20 @@ import {
   userSession,
 } from '../services/userSession';
 
+WebBrowser.maybeCompleteAuthSession();
+
 type AuthTab = 'signin' | 'signup';
 type SignupMethod = 'mobile' | 'email';
 
 export function LoginScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { isDark } = useTheme();
+  const scrollRef = useRef<ScrollView>(null);
 
   const [authTab, setAuthTab] = useState<AuthTab>('signin');
   const [signupMethod, setSignupMethod] = useState<SignupMethod>('mobile');
   const [selectedRole, setSelectedRole] = useState<UserRole>('user');
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   // Sign In state
   const [identifier, setIdentifier] = useState('');
@@ -53,26 +61,91 @@ export function LoginScreen({ navigation }: any) {
   const [gender, setGender] = useState<ProfileGender>('men');
   const [photoUri, setPhotoUri] = useState<string | undefined>(undefined);
 
+  // Reset Password Modal state
+  const [resetModalVisible, setResetModalVisible] = useState(false);
+  const [resetIdentifier, setResetIdentifier] = useState('');
+  const [resetStatus, setResetStatus] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+  const [isResetting, setIsResetting] = useState(false);
+
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Keep refs to latest role/gender/photo for async Google OAuth callback
+  const latestRoleRef = useRef<UserRole>(selectedRole);
+  const latestGenderRef = useRef<ProfileGender>(gender);
+  const latestPhotoRef = useRef<string | undefined>(photoUri);
+  latestRoleRef.current = selectedRole;
+  latestGenderRef.current = gender;
+  latestPhotoRef.current = photoUri;
+
+  const [request, response, promptAsync] = Google.useAuthRequest({
+    webClientId: '533964304637-9465htodkkkj0gjpcbhqob401ckkssap.apps.googleusercontent.com',
+    iosClientId: '533964304637-9465htodkkkj0gjpcbhqob401ckkssap.apps.googleusercontent.com',
+    androidClientId: '533964304637-9465htodkkkj0gjpcbhqob401ckkssap.apps.googleusercontent.com',
+    redirectUri: 'https://auth.expo.io/@anonymous/road-repair-tracker',
+  });
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
+      setKeyboardHeight(e.endCoordinates?.height || 260);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (response?.type === 'success') {
+      const idToken = response.params?.id_token;
+      if (!idToken) {
+        setErrorMessage('Google sign-in did not return an ID token.');
+        return;
+      }
+      setIsSubmitting(true);
+      setErrorMessage(null);
+      userSession
+        .signInWithGoogle(idToken, latestRoleRef.current, {
+          gender: latestGenderRef.current,
+          photoUri: latestPhotoRef.current,
+        })
+        .then((session) => {
+          navigateByRole(session.role);
+        })
+        .catch((err: any) => {
+          setErrorMessage(err?.message || 'Google sign-in failed.');
+        })
+        .finally(() => {
+          setIsSubmitting(false);
+        });
+    } else if (response?.type === 'error') {
+      setErrorMessage('Google sign-in was cancelled or failed.');
+    }
+  }, [response]);
 
   const cardBg = isDark ? '#09090b' : '#ffffff';
   const cardBorder = isDark ? '#27272a' : '#e4e4e7';
   const inputBg = isDark ? '#18181b' : '#f4f4f5';
   const textPrimary = isDark ? '#ffffff' : '#09090b';
   const textSecondary = isDark ? '#a1a1aa' : '#52525b';
-  const placeholderColor = isDark ? '#52525b' : '#a1a1aa';
+  const placeholderColor = isDark ? '#71717a' : '#9ca3af';
 
   const switchTab = (tab: AuthTab) => {
     setAuthTab(tab);
     setErrorMessage(null);
   };
 
-  const navigateByRole = (role: UserRole) => {
-    navigation.reset({
-      index: 0,
-      routes: [{ name: role === 'admin' ? 'AdminTabs' : 'MainTabs' }],
-    });
+  const navigateByRole = (_role: UserRole) => {
+    // AppNavigator reacts to userSession changes and swaps to the role-scoped stack.
+  };
+
+  const scrollInputIntoView = (yOffset: number) => {
+    setTimeout(() => {
+      scrollRef.current?.scrollTo({ y: yOffset, animated: true });
+    }, 120);
   };
 
   const handlePickProfilePhoto = async () => {
@@ -186,18 +259,78 @@ export function LoginScreen({ navigation }: any) {
     }
   };
 
+  const handleSendPasswordReset = async () => {
+    if (isResetting) return;
+    setResetStatus(null);
+    if (!resetIdentifier.trim()) {
+      setResetStatus({ type: 'error', text: 'Enter your registered email or username.' });
+      return;
+    }
+
+    setIsResetting(true);
+    try {
+      const sentTo = await userSession.sendPasswordReset(resetIdentifier);
+      setResetStatus({
+        type: 'success',
+        text: `Password reset link sent to ${sentTo}. Check your inbox.`,
+      });
+    } catch (err: any) {
+      setResetStatus({
+        type: 'error',
+        text: err?.message || 'Unable to send reset email.',
+      });
+    } finally {
+      setIsResetting(false);
+    }
+  };
+
+  const renderGoogleButton = (label: string) => (
+    <>
+      <TouchableOpacity
+        style={[
+          styles.googleBtn,
+          { backgroundColor: inputBg, borderColor: cardBorder },
+          (!request || isSubmitting) && { opacity: 0.6 },
+        ]}
+        disabled={!request || isSubmitting}
+        onPress={() => {
+          setErrorMessage(null);
+          promptAsync();
+        }}
+        activeOpacity={0.85}
+      >
+        <View style={styles.googleBadge}>
+          <Text style={styles.googleBadgeG}>G</Text>
+        </View>
+        <Text style={[styles.googleBtnText, { color: textPrimary }]}>{label}</Text>
+      </TouchableOpacity>
+
+      <View style={styles.dividerRow}>
+        <View style={[styles.dividerLine, { backgroundColor: cardBorder }]} />
+        <Text style={[styles.dividerLabel, { color: textSecondary }]}>OR</Text>
+        <View style={[styles.dividerLine, { backgroundColor: cardBorder }]} />
+      </View>
+    </>
+  );
+
   return (
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor: isDark ? '#000000' : '#f8fafc' }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 12}
     >
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingTop: insets.top + 20, paddingBottom: Math.max(insets.bottom + 24, 32) },
+          {
+            paddingTop: insets.top + 18,
+            paddingBottom: Math.max(insets.bottom + 36, keyboardHeight > 0 ? keyboardHeight + 48 : 36),
+          },
         ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets={true}
       >
         {/* Brand Header */}
         <View style={styles.brandHeader}>
@@ -263,7 +396,10 @@ export function LoginScreen({ navigation }: any) {
                 },
                 selectedRole === 'user' && styles.roleCardActive,
               ]}
-              onPress={() => setSelectedRole('user')}
+              onPress={() => {
+                setSelectedRole('user');
+                setErrorMessage(null);
+              }}
               activeOpacity={0.85}
             >
               <MaterialIcons
@@ -290,7 +426,10 @@ export function LoginScreen({ navigation }: any) {
                 },
                 selectedRole === 'admin' && styles.roleCardActive,
               ]}
-              onPress={() => setSelectedRole('admin')}
+              onPress={() => {
+                setSelectedRole('admin');
+                setErrorMessage(null);
+              }}
               activeOpacity={0.85}
             >
               <MaterialIcons
@@ -313,6 +452,12 @@ export function LoginScreen({ navigation }: any) {
         {authTab === 'signin' ? (
           /* ─── SIGN IN FORM ──────────────────────────────────────────────────── */
           <View style={[styles.card, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+            {renderGoogleButton(
+              selectedRole === 'admin'
+                ? 'Sign in with Google as DPW Admin'
+                : 'Sign in with Google as User'
+            )}
+
             <Text style={[styles.fieldLabel, { color: textPrimary }]}>
               Username, Email, or Mobile Number
             </Text>
@@ -327,12 +472,26 @@ export function LoginScreen({ navigation }: any) {
                   setIdentifier(v);
                   if (errorMessage) setErrorMessage(null);
                 }}
+                onFocus={() => scrollInputIntoView(180)}
                 autoCapitalize="none"
                 autoCorrect={false}
               />
             </View>
 
-            <Text style={[styles.fieldLabel, { marginTop: 14, color: textPrimary }]}>Password</Text>
+            <View style={styles.labelRow}>
+              <Text style={[styles.fieldLabel, { color: textPrimary, marginBottom: 0 }]}>
+                Password
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setResetIdentifier(identifier.trim());
+                  setResetStatus(null);
+                  setResetModalVisible(true);
+                }}
+              >
+                <Text style={styles.forgotLink}>Forgot Password?</Text>
+              </TouchableOpacity>
+            </View>
             <View style={[styles.inputWrapper, { backgroundColor: inputBg, borderColor: cardBorder }]}>
               <MaterialIcons name="lock-outline" size={20} color={textSecondary} />
               <TextInput
@@ -344,6 +503,7 @@ export function LoginScreen({ navigation }: any) {
                   setLoginPassword(v);
                   if (errorMessage) setErrorMessage(null);
                 }}
+                onFocus={() => scrollInputIntoView(260)}
                 secureTextEntry={!loginPasswordVisible}
                 autoCapitalize="none"
               />
@@ -386,6 +546,12 @@ export function LoginScreen({ navigation }: any) {
         ) : (
           /* ─── CREATE ACCOUNT FORM ───────────────────────────────────────────── */
           <View style={[styles.card, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+            {renderGoogleButton(
+              selectedRole === 'admin'
+                ? 'Sign up with Google as DPW Admin'
+                : 'Sign up with Google as User'
+            )}
+
             <Text style={[styles.sectionLabel, { color: textSecondary, marginBottom: 8 }]}>
               REGISTER USING
             </Text>
@@ -540,6 +706,7 @@ export function LoginScreen({ navigation }: any) {
                   setUsername(v);
                   if (errorMessage) setErrorMessage(null);
                 }}
+                onFocus={() => scrollInputIntoView(320)}
                 autoCapitalize="none"
               />
             </View>
@@ -560,6 +727,7 @@ export function LoginScreen({ navigation }: any) {
                       setAge(v.replace(/\D/g, '').slice(0, 3));
                       if (errorMessage) setErrorMessage(null);
                     }}
+                    onFocus={() => scrollInputIntoView(390)}
                     keyboardType="number-pad"
                     maxLength={3}
                   />
@@ -583,6 +751,7 @@ export function LoginScreen({ navigation }: any) {
                       setAddress(v);
                       if (errorMessage) setErrorMessage(null);
                     }}
+                    onFocus={() => scrollInputIntoView(390)}
                   />
                 </View>
               </View>
@@ -604,6 +773,7 @@ export function LoginScreen({ navigation }: any) {
                   setMobileDigits(v.replace(/\D/g, '').slice(0, 10));
                   if (errorMessage) setErrorMessage(null);
                 }}
+                onFocus={() => scrollInputIntoView(470)}
                 keyboardType="number-pad"
                 maxLength={10}
               />
@@ -625,6 +795,7 @@ export function LoginScreen({ navigation }: any) {
                   setEmail(v);
                   if (errorMessage) setErrorMessage(null);
                 }}
+                onFocus={() => scrollInputIntoView(540)}
                 keyboardType="email-address"
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -644,6 +815,7 @@ export function LoginScreen({ navigation }: any) {
                   setSignupPassword(v);
                   if (errorMessage) setErrorMessage(null);
                 }}
+                onFocus={() => scrollInputIntoView(620)}
                 secureTextEntry={!signupPasswordVisible}
                 autoCapitalize="none"
               />
@@ -683,6 +855,77 @@ export function LoginScreen({ navigation }: any) {
           </View>
         )}
       </ScrollView>
+
+      {/* Reset Password Modal */}
+      <Modal
+        visible={resetModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setResetModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View style={[styles.modalCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+            <View style={styles.modalHeader}>
+              <View style={styles.modalTitleRow}>
+                <MaterialIcons name="lock-reset" size={22} color={theme.colors.primary} />
+                <Text style={[styles.modalTitle, { color: textPrimary }]}>Reset Password</Text>
+              </View>
+              <TouchableOpacity onPress={() => setResetModalVisible(false)}>
+                <MaterialIcons name="close" size={22} color={textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={[styles.modalSub, { color: textSecondary }]}>
+              Enter your registered email address or username and we will send you a password reset link.
+            </Text>
+
+            <View style={[styles.inputWrapper, { backgroundColor: inputBg, borderColor: cardBorder }]}>
+              <MaterialIcons name="mail-outline" size={19} color={textSecondary} />
+              <TextInput
+                style={[styles.input, { color: textPrimary }]}
+                placeholder="name@example.com or username"
+                placeholderTextColor={placeholderColor}
+                value={resetIdentifier}
+                onChangeText={(v) => {
+                  setResetIdentifier(v);
+                  if (resetStatus) setResetStatus(null);
+                }}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </View>
+
+            {resetStatus ? (
+              <Text
+                style={[
+                  styles.resetStatusText,
+                  {
+                    color:
+                      resetStatus.type === 'error' ? theme.colors.error : theme.colors.tertiary,
+                  },
+                ]}
+              >
+                {resetStatus.text}
+              </Text>
+            ) : null}
+
+            <TouchableOpacity
+              style={[styles.primaryBtn, { marginTop: 16 }, isResetting && { opacity: 0.7 }]}
+              onPress={handleSendPasswordReset}
+              disabled={isResetting}
+            >
+              {isResetting ? (
+                <ActivityIndicator color="#ffffff" size="small" />
+              ) : (
+                <Text style={styles.primaryBtnText}>Send Reset Link</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -693,7 +936,7 @@ const styles = StyleSheet.create({
   },
   brandHeader: {
     alignItems: 'center',
-    marginBottom: 20,
+    marginBottom: 18,
   },
   logoBox: {
     width: 68,
@@ -728,7 +971,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderRadius: 14,
     padding: 4,
-    marginBottom: 16,
+    marginBottom: 14,
   },
   tabItem: {
     flex: 1,
@@ -748,7 +991,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   roleSection: {
-    marginBottom: 16,
+    marginBottom: 14,
   },
   sectionLabel: {
     fontFamily: theme.typography.fontFamily,
@@ -783,6 +1026,50 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     padding: 16,
+  },
+  googleBtn: {
+    height: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  googleBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#e4e4e7',
+  },
+  googleBadgeG: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#4285F4',
+  },
+  googleBtnText: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginVertical: 14,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+  },
+  dividerLabel: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 11,
+    fontWeight: '700',
   },
   methodToggle: {
     flexDirection: 'row',
@@ -893,6 +1180,19 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
+  labelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 14,
+    marginBottom: 6,
+  },
+  forgotLink: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 12,
+    fontWeight: '700',
+    color: theme.colors.primary,
+  },
   fieldLabel: {
     fontFamily: theme.typography.fontFamily,
     fontSize: 13,
@@ -906,7 +1206,7 @@ const styles = StyleSheet.create({
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 46,
+    minHeight: 48,
     borderRadius: 12,
     borderWidth: 1,
     paddingHorizontal: 12,
@@ -925,6 +1225,9 @@ const styles = StyleSheet.create({
     flex: 1,
     fontFamily: theme.typography.fontFamily,
     fontSize: 14,
+    paddingVertical: 10,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
   },
   errorText: {
     fontFamily: theme.typography.fontFamily,
@@ -963,5 +1266,44 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: theme.colors.primary,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 18,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  modalTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  modalTitle: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  modalSub: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 13,
+    lineHeight: 18,
+    marginBottom: 14,
+  },
+  resetStatusText: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 10,
   },
 });

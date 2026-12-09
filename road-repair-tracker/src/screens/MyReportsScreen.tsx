@@ -163,15 +163,6 @@ export function MyReportsScreen({ navigation }: any) {
         </View>
 
         <View style={styles.headerRight}>
-
-          <TouchableOpacity 
-            style={[styles.switchAdminBtn, isDark && { backgroundColor: '#18181b', borderColor: '#27272a' }]}
-            onPress={() => navigation.navigate('AdminTabs')}
-          >
-            <MaterialIcons name="admin-panel-settings" size={15} color={theme.colors.primary} />
-            <Text style={styles.switchAdminBtnText}>Admin Plane</Text>
-          </TouchableOpacity>
-
           <TouchableOpacity 
             style={[styles.profileAvatar, isDark && { borderColor: '#27272a' }]}
             onPress={() => navigation.navigate('ProfileTab')}
@@ -333,11 +324,11 @@ export function MyReportsScreen({ navigation }: any) {
                     <Text style={[styles.statusLabelText, { color: statusColor }]}>
                       {getStatusLabel(item.status)}
                     </Text>
-                    {item.assignedContractor ? (
-                      <Text style={[styles.assignedContractorText, isDark && { color: '#a1a1aa' }]}>• {item.assignedContractor}</Text>
-                    ) : (
-                      <Text style={[styles.assignedContractorText, isDark && { color: '#a1a1aa' }]}>• Transmitted to DPW Admin Plane</Text>
-                    )}
+                    <Text style={[styles.assignedContractorText, isDark && { color: '#a1a1aa' }]}>
+                      {item.status === 'assigned' || item.status === 'in-progress' || item.status === 'resolved'
+                        ? '• Crew Dispatch Scheduled'
+                        : '• Submitted for Municipal Review'}
+                    </Text>
                   </View>
 
                   {/* Card Bottom: Spot coords and track link */}
@@ -427,23 +418,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  switchAdminBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: theme.colors.primaryFixed,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: theme.colors.primary + '30',
-  },
-  switchAdminBtnText: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 11,
-    fontWeight: '700',
-    color: theme.colors.primary,
   },
   profileAvatar: {
     width: 36,

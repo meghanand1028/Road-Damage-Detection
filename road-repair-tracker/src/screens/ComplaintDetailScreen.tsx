@@ -62,7 +62,7 @@ export function ComplaintDetailScreen({ navigation, route }: any) {
     switch (status) {
       case 'new': return 'NEW • AWAITING DPW TRIAGE';
       case 'under-review': return 'UNDER DPW ENGINEERING REVIEW';
-      case 'assigned': return `CREW ASSIGNED: ${complaint.assignedContractor || 'MUNICIPAL CREW #4'}`;
+      case 'assigned': return 'CREW ASSIGNED';
       case 'in-progress': return 'CREW ON-SITE • REPAIR IN PROGRESS';
       case 'resolved': return 'RESOLVED • ROAD PATCH VERIFIED';
       default: return String(status).toUpperCase();
@@ -297,8 +297,8 @@ export function ComplaintDetailScreen({ navigation, route }: any) {
                 </View>
                 <Text style={[styles.timelineDesc, { color: isDark ? '#a1a1aa' : '#52525b' }]}>
                   {complaint.status === 'new' 
-                    ? 'Complaint awaiting review in the DPW Admin Plane.' 
-                    : 'Hazard prioritized based on transit corridor and citizen safety proposal.'}
+                    ? 'Complaint received and awaiting municipal review.' 
+                    : 'Hazard prioritized based on transit corridor and safety details.'}
                 </Text>
               </View>
             </View>
@@ -318,15 +318,17 @@ export function ComplaintDetailScreen({ navigation, route }: any) {
               </View>
               <View style={styles.timelineContent}>
                 <View style={styles.timelineHeader}>
-                  <Text style={[styles.timelineTitle, { color: isDark ? '#ffffff' : '#09090b' }]}>Contractor & Crew Dispatch</Text>
+                  <Text style={[styles.timelineTitle, { color: isDark ? '#ffffff' : '#09090b' }]}>Repair Crew Dispatch</Text>
                   <Text style={[styles.timelineTime, { color: isDark ? '#a1a1aa' : '#71717a' }]}>
-                    {complaint.assignedContractor || (complaint.status === 'assigned' ? 'Assigned' : 'Pending')}
+                    {complaint.status === 'assigned' || complaint.status === 'in-progress' || complaint.status === 'resolved'
+                      ? 'Scheduled'
+                      : 'Pending'}
                   </Text>
                 </View>
                 <Text style={[styles.timelineDesc, { color: isDark ? '#a1a1aa' : '#52525b' }]}>
-                  {complaint.assignedContractor 
-                    ? `Work order issued to ${complaint.assignedContractor}.` 
-                    : 'Dispatch pending administrator approval.'}
+                  {complaint.status === 'assigned' || complaint.status === 'in-progress' || complaint.status === 'resolved'
+                    ? 'Repair crew dispatch scheduled by municipal operations.'
+                    : 'Dispatch pending municipal review.'}
                 </Text>
               </View>
             </View>

@@ -20,6 +20,7 @@ import { AdminContractorDetailScreen } from '../screens/AdminContractorDetailScr
 import { AdminAnalyticsScreen } from '../screens/AdminAnalyticsScreen';
 import { AdminComplaintsScreen } from '../screens/AdminComplaintsScreen';
 import { AdminEmailsScreen } from '../screens/AdminEmailsScreen';
+import { AdminUsersScreen } from '../screens/AdminUsersScreen';
 import { theme } from '../../theme';
 import { useTheme } from '../context/ThemeContext';
 
@@ -172,25 +173,30 @@ function AdminBottomTabs() {
 
 export function AppNavigator() {
   const { isDark } = useTheme();
-  const [initialRoute, setInitialRoute] = useState<'Login' | 'MainTabs' | 'AdminTabs' | null>(null);
+  const [isReady, setIsReady] = useState(false);
+  const [session, setSession] = useState(userSession.getSession());
 
   useEffect(() => {
     let mounted = true;
+    const unsubscribe = userSession.subscribe(() => {
+      if (mounted) {
+        setSession(userSession.getSession());
+      }
+    });
     userSession
       .loadSession()
-      .then((session) => {
-        if (!mounted) return;
-        if (session?.token) {
-          setInitialRoute(session.role === 'admin' ? 'AdminTabs' : 'MainTabs');
-        } else {
-          setInitialRoute('Login');
+      .then((loaded) => {
+        if (mounted) {
+          setSession(loaded);
+          setIsReady(true);
         }
       })
       .catch(() => {
-        if (mounted) setInitialRoute('Login');
+        if (mounted) setIsReady(true);
       });
     return () => {
       mounted = false;
+      unsubscribe();
     };
   }, []);
 
@@ -216,7 +222,7 @@ export function AppNavigator() {
     },
   };
 
-  if (!initialRoute) {
+  if (!isReady) {
     return (
       <View
         style={{
@@ -231,69 +237,82 @@ export function AppNavigator() {
     );
   }
 
+  const authRole = session?.token ? session.role : 'guest';
+
   return (
     <NavigationContainer theme={isDark ? customDarkTheme : customLightTheme}>
-      <Stack.Navigator 
-        initialRouteName={initialRoute}
+      <Stack.Navigator
+        key={authRole}
+        initialRouteName={
+          authRole === 'admin' ? 'AdminTabs' : authRole === 'user' ? 'MainTabs' : 'Login'
+        }
         screenOptions={{
           headerStyle: { backgroundColor: isDark ? '#000000' : '#ffffff' },
           headerTintColor: isDark ? '#ffffff' : '#09090b',
-          headerTitleStyle: { 
+          headerTitleStyle: {
             fontFamily: theme.typography.fontFamily,
-            fontWeight: '600' as any 
+            fontWeight: '600' as any,
           },
         }}
       >
-        <Stack.Screen 
-          name="Login" 
-          component={LoginScreen} 
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen 
-          name="OTPVerification" 
-          component={OTPVerificationScreen} 
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen 
-          name="MainTabs" 
-          component={BottomTabs} 
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen 
-          name="Report" 
-          component={ReportScreen} 
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen 
-          name="ComplaintDetail" 
-          component={ComplaintDetailScreen} 
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen 
-          name="AdminTabs" 
-          component={AdminBottomTabs} 
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen 
-          name="AdminComplaintDetail" 
-          component={AdminComplaintDetailScreen} 
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen 
-          name="AdminContractorDetail" 
-          component={AdminContractorDetailScreen} 
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen 
-          name="AdminComplaints" 
-          component={AdminComplaintsScreen} 
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen 
-          name="AdminEmails" 
-          component={AdminEmailsScreen} 
-          options={{ headerShown: false }}
-        />
+        {authRole === 'guest' ? (
+          <Stack.Screen
+            name="Login"
+            component={LoginScreen}
+            options={{ headerShown: false }}
+          />
+        ) : authRole === 'user' ? (
+          <>
+            <Stack.Screen
+              name="MainTabs"
+              component={BottomTabs}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="Report"
+              component={ReportScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="ComplaintDetail"
+              component={ComplaintDetailScreen}
+              options={{ headerShown: false }}
+            />
+          </>
+        ) : (
+          <>
+            <Stack.Screen
+              name="AdminTabs"
+              component={AdminBottomTabs}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="AdminComplaintDetail"
+              component={AdminComplaintDetailScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="AdminContractorDetail"
+              component={AdminContractorDetailScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="AdminComplaints"
+              component={AdminComplaintsScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="AdminEmails"
+              component={AdminEmailsScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="AdminUsers"
+              component={AdminUsersScreen}
+              options={{ headerShown: false }}
+            />
+          </>
+        )}
       </Stack.Navigator>
     </NavigationContainer>
   );

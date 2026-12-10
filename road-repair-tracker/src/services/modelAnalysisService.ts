@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { userSession } from './userSession';
 
@@ -141,20 +142,61 @@ export const DAMAGE_CLASS_MAP: Record<DamageCode, DamageClassSpec> = {
 
 const SERVER_URL_KEY = '@civicroad_model_server_url';
 const SECTIONS_STORAGE_KEY = '@civicroad_analysis_sections';
-const DEFAULT_SERVER_URL =
-  process.env.EXPO_PUBLIC_MODEL_API_URL || 'http://192.168.1.12:8000';
+
+function getExpoHostIp(): string | null {
+  const rawUri =
+    Constants.expoConfig?.hostUri ||
+    Constants.expoGoConfig?.debuggerHost ||
+    (Constants as unknown as { manifest2?: { extra?: { expoGo?: { debuggerHost?: string } } } })
+      .manifest2?.extra?.expoGo?.debuggerHost ||
+    Constants.linkingUri;
+  if (!rawUri) return null;
+  const withoutScheme = rawUri.replace(/^[a-z]+:\/\//i, '');
+  const host = withoutScheme.split(':')[0]?.split('/')[0]?.trim();
+  if (!host || host === 'localhost' || host === '127.0.0.1') return null;
+  return host;
+}
+
+export function getCandidateServerUrls(customUrl?: string): string[] {
+  const candidates: string[] = [];
+  const add = (u?: string | null) => {
+    if (!u) return;
+    const norm = normalizeServerUrl(u);
+    if (norm && !candidates.includes(norm)) {
+      candidates.push(norm);
+    }
+  };
+
+  add(customUrl);
+  add(process.env.EXPO_PUBLIC_MODEL_API_URL);
+
+  const expoHost = getExpoHostIp();
+  if (expoHost) {
+    add(`http://${expoHost}:8000`);
+  }
+
+  if (Platform.OS === 'android') {
+    add('http://10.0.2.2:8000');
+  }
+  add('http://localhost:8000');
+  add('http://127.0.0.1:8000');
+
+  return candidates;
+}
 
 export function normalizeServerUrl(url: string): string {
   return url.trim().replace(/\/+$/, '');
 }
 
 export async function getSavedServerUrl(): Promise<string> {
+  const candidates = getCandidateServerUrls();
   try {
     const saved = await AsyncStorage.getItem(SERVER_URL_KEY);
-    return saved ? normalizeServerUrl(saved) : DEFAULT_SERVER_URL;
+    if (saved) return normalizeServerUrl(saved);
   } catch {
-    return DEFAULT_SERVER_URL;
+    // Ignore storage read errors
   }
+  return candidates[0] || 'http://localhost:8000';
 }
 
 export async function saveServerUrl(url: string): Promise<string> {
@@ -164,15 +206,16 @@ export async function saveServerUrl(url: string): Promise<string> {
 }
 
 export async function checkServerHealth(
-  serverUrl: string
+  serverUrl: string,
+  timeoutMs = 3000
 ): Promise<{ online: boolean; models: string[]; message: string }> {
   const base = normalizeServerUrl(serverUrl);
   if (!base) {
-    return { online: false, models: [], message: 'Enter an inference server URL.' };
+    return { online: false, models: [], message: 'Model engine endpoint missing.' };
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const headers = await userSession.getAuthHeaders();
     const res = await fetch(`${base}/health`, {
@@ -181,31 +224,51 @@ export async function checkServerHealth(
       signal: controller.signal,
     });
     if (!res.ok) {
-      return { online: false, models: [], message: `Server returned HTTP ${res.status}` };
+      return { online: false, models: [], message: `Model engine HTTP ${res.status}` };
     }
     const data = await res.json();
     const models = Array.isArray(data.models) ? (data.models as string[]) : [];
     return {
       online: true,
       models,
-      message: `Connected (${models.length} ONNX models ready)`,
+      message: `${models.length} RDD2022 models ready`,
     };
-  } catch (err: any) {
-    const isAbort = err?.name === 'AbortError';
+  } catch {
     return {
       online: false,
       models: [],
-      message: isAbort
-        ? 'Connection timed out. Ensure inference_server.py is running on this network.'
-        : 'Server unreachable. Run `python inference_server.py` and verify the URL.',
+      message: 'Model engine offline on local network',
     };
   } finally {
     clearTimeout(timer);
   }
 }
 
+export async function autoConnectModelEngine(
+  preferredUrl?: string
+): Promise<{ online: boolean; url: string; models: string[]; message: string }> {
+  const saved = await AsyncStorage.getItem(SERVER_URL_KEY).catch(() => null);
+  const candidates = getCandidateServerUrls(preferredUrl || saved || undefined);
+
+  for (const candidate of candidates) {
+    const status = await checkServerHealth(candidate, 2500);
+    if (status.online) {
+      await saveServerUrl(candidate);
+      return { online: true, url: candidate, models: status.models, message: status.message };
+    }
+  }
+
+  const fallback = candidates[0] || 'http://localhost:8000';
+  return {
+    online: false,
+    url: fallback,
+    models: [],
+    message: 'Model engine offline',
+  };
+}
+
 export interface AnalyzeParams {
-  serverUrl: string;
+  serverUrl?: string;
   imageUri: string;
   modelName: ModelKey;
   confThres: number;
@@ -215,9 +278,15 @@ export interface AnalyzeParams {
 }
 
 export async function analyzeRoadImage(params: AnalyzeParams): Promise<AnalysisResult> {
-  const base = normalizeServerUrl(params.serverUrl);
+  let base = params.serverUrl ? normalizeServerUrl(params.serverUrl) : '';
   if (!base) {
-    throw new Error('Please configure the ONNX inference server URL first.');
+    const conn = await autoConnectModelEngine();
+    if (!conn.online) {
+      throw new Error(
+        'Model engine is not reachable yet. Start the app with `npm start` or ensure your phone and PC share the same Wi-Fi.'
+      );
+    }
+    base = conn.url;
   }
 
   const authHeaders = await userSession.getAuthHeaders();

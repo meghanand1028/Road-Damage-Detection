@@ -21,12 +21,12 @@ import { Complaint, complaintsStore } from '../services/complaintsStore';
 import {
   AnalysisSection,
   analyzeRoadImage,
+  autoConnectModelEngine,
   checkServerHealth,
   DAMAGE_CLASS_MAP,
   DAMAGE_CLASSES,
   DamageCode,
   getNextDefaultSectionName,
-  getSavedServerUrl,
   loadAnalysisSections,
   ModelKey,
   RDD_MODELS,
@@ -64,14 +64,12 @@ export function AdminAnalyticsScreen() {
   ]);
   const [showSettings, setShowSettings] = useState(false);
 
-  // Inference server connection
-  const [serverUrl, setServerUrl] = useState<string>('');
-  const [serverStatus, setServerStatus] = useState<{
-    checked: boolean;
-    online: boolean;
-    message: string;
-  }>({ checked: false, online: false, message: 'Not connected' });
-  const [isCheckingServer, setIsCheckingServer] = useState(false);
+  // Auto-connected ONNX engine state (no server prompt clutter on main screen)
+  const [engineUrl, setEngineUrl] = useState<string>('');
+  const [engineOnline, setEngineOnline] = useState<boolean>(false);
+  const [isConnectingEngine, setIsConnectingEngine] = useState<boolean>(true);
+  const [endpointModalVisible, setEndpointModalVisible] = useState(false);
+  const [endpointDraft, setEndpointDraft] = useState('');
 
   // Sections state
   const [sections, setSections] = useState<AnalysisSection[]>([]);
@@ -98,12 +96,21 @@ export function AdminAnalyticsScreen() {
   }>({ running: false, current: 0, total: 0, currentName: '' });
   const [batchError, setBatchError] = useState<string | null>(null);
 
+  const connectModelEngine = async (customUrl?: string) => {
+    setIsConnectingEngine(true);
+    const res = await autoConnectModelEngine(customUrl);
+    setEngineUrl(res.url);
+    setEngineOnline(res.online);
+    setIsConnectingEngine(false);
+    return res;
+  };
+
   useEffect(() => {
     const unsub = complaintsStore.subscribe(() => {
       setComplaints([...complaintsStore.getComplaints()]);
     });
-    getSavedServerUrl().then((url) => setServerUrl(url));
     loadAnalysisSections().then((loaded) => setSections(loaded));
+    connectModelEngine();
     return unsub;
   }, []);
 
@@ -143,8 +150,7 @@ export function AdminAnalyticsScreen() {
   const resolutionRate =
     totalDetected > 0 ? Math.round((resolvedCount / totalDetected) * 100) : 0;
 
-  const activeModelSpec =
-    RDD_MODELS.find((m) => m.key === selectedModel) || RDD_MODELS[0];
+  const activeModelSpec = RDD_MODELS.find((m) => m.key === selectedModel) || RDD_MODELS[0];
 
   const cardBg = isDark ? '#09090b' : '#ffffff';
   const cardBorder = isDark ? '#27272a' : '#e4e4e7';
@@ -312,7 +318,7 @@ export function AdminAnalyticsScreen() {
     const mapped: SectionImageItem[] = chosen.map((c) => ({
       id: createId(`rep-${c.id}`),
       uri: c.geoTagImage.uri,
-      filename: `${c.id} (${c.category})`,
+      filename: `${c.id} • ${c.category}`,
     }));
     appendItemsToActiveSection(mapped);
     setSelectedReportIds([]);
@@ -337,16 +343,6 @@ export function AdminAnalyticsScreen() {
     }
   };
 
-  const handleTestServer = async () => {
-    if (isCheckingServer) return;
-    setIsCheckingServer(true);
-    const saved = await saveServerUrl(serverUrl);
-    setServerUrl(saved);
-    const status = await checkServerHealth(saved);
-    setServerStatus({ checked: true, online: status.online, message: status.message });
-    setIsCheckingServer(false);
-  };
-
   const runBatchOnItems = async (targetItems: SectionImageItem[]) => {
     if (!activeSection || targetItems.length === 0) return;
     if (enabledClasses.length === 0) {
@@ -362,8 +358,19 @@ export function AdminAnalyticsScreen() {
       currentName: targetItems[0].filename,
     });
 
-    const savedUrl = await saveServerUrl(serverUrl);
-    setServerUrl(savedUrl);
+    // Auto-resolve active local model runner if needed
+    let resolvedUrl = engineUrl;
+    if (!engineOnline || !resolvedUrl) {
+      const conn = await connectModelEngine();
+      resolvedUrl = conn.url;
+      if (!conn.online) {
+        setBatchProgress({ running: false, current: 0, total: 0, currentName: '' });
+        setBatchError(
+          'Local AI model engine is offline. Start the app with `npm start` on your PC so the binary models can process images.'
+        );
+        return;
+      }
+    }
 
     const sectionId = activeSection.id;
     let hadSuccess = false;
@@ -380,7 +387,7 @@ export function AdminAnalyticsScreen() {
 
       try {
         const result = await analyzeRoadImage({
-          serverUrl: savedUrl,
+          serverUrl: resolvedUrl,
           imageUri: item.uri,
           modelName: selectedModel,
           confThres,
@@ -412,7 +419,7 @@ export function AdminAnalyticsScreen() {
           )
         );
       } catch (err: any) {
-        const msg = err?.message || 'Inference failed';
+        const msg = err?.message || 'Model analysis failed';
         if (!firstError) firstError = msg;
         updateSections((prev) =>
           prev.map((s) =>
@@ -432,14 +439,23 @@ export function AdminAnalyticsScreen() {
 
     setBatchProgress({ running: false, current: 0, total: 0, currentName: '' });
     if (hadSuccess) {
-      setServerStatus({
-        checked: true,
-        online: true,
-        message: `Connected (${activeModelSpec.name})`,
-      });
+      setEngineOnline(true);
     } else if (firstError) {
       setBatchError(firstError);
-      setServerStatus((prev) => ({ ...prev, checked: true, online: false }));
+      setEngineOnline(false);
+    }
+  };
+
+  const handleSaveCustomEndpoint = async () => {
+    const cleaned = endpointDraft.trim();
+    if (!cleaned) return;
+    const saved = await saveServerUrl(cleaned);
+    const status = await checkServerHealth(saved);
+    setEngineUrl(saved);
+    setEngineOnline(status.online);
+    setEndpointModalVisible(false);
+    if (!status.online) {
+      Alert.alert('Engine Unreachable', status.message);
     }
   };
 
@@ -491,195 +507,159 @@ export function AdminAnalyticsScreen() {
     setPreviewWidth(e.nativeEvent.layout.width);
   };
 
-  const renderServerAndModelControls = (compact = false) => (
-    <>
-      {/* Model Selector */}
-      <View style={[styles.card, { backgroundColor: cardBg, borderColor: cardBorder }]}>
-        <View style={styles.cardHeader}>
-          <View style={styles.cardHeaderLeft}>
-            <MaterialIcons name="hub" size={20} color={theme.colors.primary} />
-            <Text style={[styles.cardTitle, { color: textPrimary }]}>
-              RDD2022 Detection Model
-            </Text>
-          </View>
-          <View style={[styles.onnxBadge, { backgroundColor: surfaceMuted }]}>
-            <Text style={[styles.onnxBadgeText, { color: textSecondary }]}>ONNX / PT</Text>
-          </View>
+  const renderModelSelector = (compact = false) => (
+    <View style={[styles.card, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+      <View style={styles.cardHeader}>
+        <View style={styles.cardHeaderLeft}>
+          <MaterialIcons name="hub" size={20} color={theme.colors.primary} />
+          <Text style={[styles.cardTitle, { color: textPrimary }]} numberOfLines={1}>
+            Detection Model
+          </Text>
         </View>
+        <TouchableOpacity
+          style={[
+            styles.enginePill,
+            {
+              backgroundColor: engineOnline
+                ? '#16a34a18'
+                : isConnectingEngine
+                ? surfaceMuted
+                : '#f59e0b18',
+            },
+          ]}
+          onPress={() => connectModelEngine()}
+          onLongPress={() => {
+            setEndpointDraft(engineUrl);
+            setEndpointModalVisible(true);
+          }}
+        >
+          <View
+            style={[
+              styles.engineDot,
+              {
+                backgroundColor: engineOnline
+                  ? '#16a34a'
+                  : isConnectingEngine
+                  ? '#71717a'
+                  : '#d97706',
+              },
+            ]}
+          />
+          <Text
+            style={[
+              styles.enginePillText,
+              {
+                color: engineOnline
+                  ? '#16a34a'
+                  : isConnectingEngine
+                  ? textSecondary
+                  : '#b45309',
+              },
+            ]}
+            numberOfLines={1}
+          >
+            {isConnectingEngine ? 'Connecting' : engineOnline ? 'Model Ready' : 'Tap to Retry'}
+          </Text>
+        </TouchableOpacity>
+      </View>
 
-        <View style={styles.modelSelectorList}>
-          {RDD_MODELS.map((model) => {
-            const active = model.key === selectedModel;
-            return (
-              <TouchableOpacity
-                key={model.key}
-                style={[
-                  styles.modelOptionCard,
-                  {
-                    backgroundColor: active ? theme.colors.primary + '12' : surfaceMuted,
-                    borderColor: active ? theme.colors.primary : cardBorder,
-                  },
-                ]}
-                onPress={() => setSelectedModel(model.key)}
-                activeOpacity={0.85}
-              >
-                <View style={styles.modelOptionTop}>
-                  <View style={styles.modelOptionTitleRow}>
+      <View style={styles.modelSelectorList}>
+        {RDD_MODELS.map((model) => {
+          const active = model.key === selectedModel;
+          return (
+            <TouchableOpacity
+              key={model.key}
+              style={[
+                styles.modelOptionCard,
+                {
+                  backgroundColor: active ? theme.colors.primary + '12' : surfaceMuted,
+                  borderColor: active ? theme.colors.primary : cardBorder,
+                },
+              ]}
+              onPress={() => setSelectedModel(model.key)}
+              activeOpacity={0.85}
+            >
+              <View style={styles.modelOptionTop}>
+                <View style={styles.modelOptionLeft}>
+                  <Text
+                    style={[
+                      styles.modelOptionName,
+                      { color: active ? theme.colors.primary : textPrimary },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {model.name}
+                  </Text>
+                  <View
+                    style={[
+                      styles.modelTagPill,
+                      { backgroundColor: active ? theme.colors.primary : cardBg },
+                    ]}
+                  >
                     <Text
                       style={[
-                        styles.modelOptionName,
-                        { color: active ? theme.colors.primary : textPrimary },
+                        styles.modelTagText,
+                        { color: active ? '#ffffff' : textSecondary },
                       ]}
+                      numberOfLines={1}
                     >
-                      {model.name}
+                      {model.tag}
                     </Text>
-                    <View
-                      style={[
-                        styles.modelTagPill,
-                        { backgroundColor: active ? theme.colors.primary : cardBg },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.modelTagText,
-                          { color: active ? '#ffffff' : textSecondary },
-                        ]}
-                      >
-                        {model.tag}
-                      </Text>
-                    </View>
                   </View>
-                  <Text style={[styles.modelSizeText, { color: textSecondary }]}>
-                    {model.onnxSizeMb} MB
-                  </Text>
                 </View>
-                {!compact ? (
-                  <Text style={[styles.modelDescText, { color: textSecondary }]}>
-                    {model.description}
-                  </Text>
-                ) : null}
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+                <Text style={[styles.modelSizeText, { color: textSecondary }]} numberOfLines={1}>
+                  {model.onnxSizeMb} MB
+                </Text>
+              </View>
+              {!compact ? (
+                <Text style={[styles.modelDescText, { color: textSecondary }]} numberOfLines={2}>
+                  {model.description}
+                </Text>
+              ) : null}
+            </TouchableOpacity>
+          );
+        })}
+      </View>
 
-        {!compact ? (
-          <View style={[styles.specBox, { backgroundColor: surfaceMuted, borderColor: cardBorder }]}>
-            <View style={styles.specMetricsRow}>
-              <View style={styles.specMetricItem}>
-                <Text style={[styles.specMetricVal, { color: textPrimary }]}>
-                  {activeModelSpec.metrics.map50.toFixed(4)}
-                </Text>
-                <Text style={[styles.specMetricLbl, { color: textSecondary }]}>mAP@0.5</Text>
-              </View>
-              <View style={styles.specMetricItem}>
-                <Text style={[styles.specMetricVal, { color: textPrimary }]}>
-                  {activeModelSpec.metrics.precision.toFixed(4)}
-                </Text>
-                <Text style={[styles.specMetricLbl, { color: textSecondary }]}>Precision</Text>
-              </View>
-              <View style={styles.specMetricItem}>
-                <Text style={[styles.specMetricVal, { color: textPrimary }]}>
-                  {activeModelSpec.metrics.recall.toFixed(4)}
-                </Text>
-                <Text style={[styles.specMetricLbl, { color: textSecondary }]}>Recall</Text>
-              </View>
-              <View style={styles.specMetricItem}>
-                <Text style={[styles.specMetricVal, { color: textPrimary }]}>
-                  {activeModelSpec.metrics.f1.toFixed(4)}
-                </Text>
-                <Text style={[styles.specMetricLbl, { color: textSecondary }]}>F1 Score</Text>
-              </View>
+      {!compact ? (
+        <View style={[styles.specBox, { backgroundColor: surfaceMuted, borderColor: cardBorder }]}>
+          <View style={styles.specMetricsRow}>
+            <View style={styles.specMetricItem}>
+              <Text style={[styles.specMetricVal, { color: textPrimary }]} numberOfLines={1}>
+                {activeModelSpec.metrics.map50.toFixed(4)}
+              </Text>
+              <Text style={[styles.specMetricLbl, { color: textSecondary }]} numberOfLines={1}>
+                mAP@0.5
+              </Text>
             </View>
-            <View style={[styles.specTensorRow, { borderTopColor: cardBorder }]}>
-              <Text style={[styles.specTensorText, { color: textSecondary }]}>
-                Input: {activeModelSpec.inputTensor} • Output: {activeModelSpec.outputTensor}
+            <View style={styles.specMetricItem}>
+              <Text style={[styles.specMetricVal, { color: textPrimary }]} numberOfLines={1}>
+                {activeModelSpec.metrics.precision.toFixed(4)}
+              </Text>
+              <Text style={[styles.specMetricLbl, { color: textSecondary }]} numberOfLines={1}>
+                Precision
+              </Text>
+            </View>
+            <View style={styles.specMetricItem}>
+              <Text style={[styles.specMetricVal, { color: textPrimary }]} numberOfLines={1}>
+                {activeModelSpec.metrics.recall.toFixed(4)}
+              </Text>
+              <Text style={[styles.specMetricLbl, { color: textSecondary }]} numberOfLines={1}>
+                Recall
+              </Text>
+            </View>
+            <View style={styles.specMetricItem}>
+              <Text style={[styles.specMetricVal, { color: textPrimary }]} numberOfLines={1}>
+                {activeModelSpec.metrics.f1.toFixed(4)}
+              </Text>
+              <Text style={[styles.specMetricLbl, { color: textSecondary }]} numberOfLines={1}>
+                F1 Score
               </Text>
             </View>
           </View>
-        ) : null}
-      </View>
-
-      {/* Inference Server Connection */}
-      <View style={[styles.card, { backgroundColor: cardBg, borderColor: cardBorder }]}>
-        <View style={styles.cardHeader}>
-          <View style={styles.cardHeaderLeft}>
-            <MaterialIcons name="dns" size={20} color={theme.colors.primary} />
-            <Text style={[styles.cardTitle, { color: textPrimary }]}>ONNX Inference Server</Text>
-          </View>
-          <View
-            style={[
-              styles.statusPill,
-              {
-                backgroundColor: serverStatus.online
-                  ? '#16a34a20'
-                  : serverStatus.checked
-                  ? '#dc262620'
-                  : surfaceMuted,
-              },
-            ]}
-          >
-            <View
-              style={[
-                styles.statusDot,
-                {
-                  backgroundColor: serverStatus.online
-                    ? '#16a34a'
-                    : serverStatus.checked
-                    ? '#dc2626'
-                    : '#71717a',
-                },
-              ]}
-            />
-            <Text
-              style={[
-                styles.statusPillText,
-                {
-                  color: serverStatus.online
-                    ? '#16a34a'
-                    : serverStatus.checked
-                    ? '#dc2626'
-                    : textSecondary,
-                },
-              ]}
-            >
-              {serverStatus.online ? 'CONNECTED' : serverStatus.checked ? 'OFFLINE' : 'READY'}
-            </Text>
-          </View>
         </View>
-
-        <View style={styles.serverRow}>
-          <TextInput
-            style={[
-              styles.serverInput,
-              { backgroundColor: surfaceMuted, borderColor: cardBorder, color: textPrimary },
-            ]}
-            placeholder="http://192.168.1.12:8000"
-            placeholderTextColor={isDark ? '#71717a' : '#9ca3af'}
-            value={serverUrl}
-            onChangeText={setServerUrl}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          <TouchableOpacity
-            style={[styles.connectBtn, isCheckingServer && { opacity: 0.7 }]}
-            onPress={handleTestServer}
-            disabled={isCheckingServer}
-          >
-            {isCheckingServer ? (
-              <ActivityIndicator size="small" color="#ffffff" />
-            ) : (
-              <Text style={styles.connectBtnText}>Connect</Text>
-            )}
-          </TouchableOpacity>
-        </View>
-        <Text style={[styles.serverHint, { color: textSecondary }]}>
-          {serverStatus.checked
-            ? serverStatus.message
-            : 'Run: python "model info and model in binary formate/inference_server.py"'}
-        </Text>
-      </View>
-    </>
+      ) : null}
+    </View>
   );
 
   return (
@@ -697,15 +677,17 @@ export function AdminAnalyticsScreen() {
         ]}
       >
         {activeSection ? (
-          /* Inside Section Header with Exit Section action */
           <View style={styles.activeSectionHeader}>
             <TouchableOpacity
-              style={[styles.exitSectionBtn, { backgroundColor: surfaceMuted, borderColor: cardBorder }]}
+              style={[
+                styles.exitSectionBtn,
+                { backgroundColor: surfaceMuted, borderColor: cardBorder },
+              ]}
               onPress={handleExitSection}
               activeOpacity={0.85}
             >
               <MaterialIcons name="arrow-back" size={18} color={textPrimary} />
-              <Text style={[styles.exitSectionText, { color: textPrimary }]}>Exit Section</Text>
+              <Text style={[styles.exitSectionText, { color: textPrimary }]}>Exit</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -715,34 +697,52 @@ export function AdminAnalyticsScreen() {
                 setRenameDraft(activeSection.name);
               }}
             >
-              <Text style={[styles.activeSectionTitle, { color: textPrimary }]} numberOfLines={1}>
+              <Text
+                style={[styles.activeSectionTitle, { color: textPrimary }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 {activeSection.name}
               </Text>
               <MaterialIcons name="edit" size={15} color={theme.colors.primary} />
             </TouchableOpacity>
 
-            <View style={[styles.modelHeaderBadge, { backgroundColor: theme.colors.primary + '15' }]}>
-              <Text style={styles.modelHeaderBadgeText}>{activeSection.items.length} imgs</Text>
+            <View
+              style={[styles.modelHeaderBadge, { backgroundColor: theme.colors.primary + '15' }]}
+            >
+              <Text style={styles.modelHeaderBadgeText} numberOfLines={1}>
+                {activeSection.items.length} imgs
+              </Text>
             </View>
           </View>
         ) : (
-          /* Hub Header */
           <>
             <View style={styles.headerTop}>
-              <View>
-                <Text style={[styles.headerTitle, { color: textPrimary }]}>
+              <View style={{ flex: 1, minWidth: 0, paddingRight: 8 }}>
+                <Text style={[styles.headerTitle, { color: textPrimary }]} numberOfLines={1}>
                   Civic Road Analytics
                 </Text>
-                <Text style={[styles.headerSubtitle, { color: textSecondary }]}>
+                <Text style={[styles.headerSubtitle, { color: textSecondary }]} numberOfLines={1}>
                   Live Metrics & Section-Wise Model Analysis
                 </Text>
               </View>
-              <View
+              <TouchableOpacity
                 style={[styles.modelHeaderBadge, { backgroundColor: theme.colors.primary + '15' }]}
+                onPress={() => {
+                  setEndpointDraft(engineUrl);
+                  setEndpointModalVisible(true);
+                }}
               >
-                <MaterialIcons name="memory" size={14} color={theme.colors.primary} />
-                <Text style={styles.modelHeaderBadgeText}>{activeModelSpec.name}</Text>
-              </View>
+                <View
+                  style={[
+                    styles.engineDot,
+                    { backgroundColor: engineOnline ? '#16a34a' : '#d97706' },
+                  ]}
+                />
+                <Text style={styles.modelHeaderBadgeText} numberOfLines={1}>
+                  {activeModelSpec.name}
+                </Text>
+              </TouchableOpacity>
             </View>
 
             <ScrollView
@@ -774,6 +774,7 @@ export function AdminAnalyticsScreen() {
                       { color: textSecondary },
                       selectedRange === r.key && styles.rangeTextActive,
                     ]}
+                    numberOfLines={1}
                   >
                     {r.label}
                   </Text>
@@ -786,7 +787,7 @@ export function AdminAnalyticsScreen() {
 
       {!activeSection ? (
         /* ════════════════════════════════════════════════════════════════════
-           SECTIONS HUB (Create Section, Enter Section, KPIs, Model & Server)
+           SECTIONS HUB
            ════════════════════════════════════════════════════════════════════ */
         <ScrollView
           contentContainerStyle={styles.scrollContent}
@@ -797,15 +798,22 @@ export function AdminAnalyticsScreen() {
           <View style={styles.kpiGrid}>
             <View style={[styles.kpiCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
               <View style={styles.kpiHeader}>
-                <Text style={[styles.kpiLabel, { color: textSecondary }]}>Total Reports</Text>
+                <Text style={[styles.kpiLabel, { color: textSecondary }]} numberOfLines={1}>
+                  Total Reports
+                </Text>
                 <View style={[styles.kpiIconBox, { backgroundColor: theme.colors.errorContainer }]}>
-                  <MaterialIcons name="warning" size={16} color={theme.colors.onErrorContainer} />
+                  <MaterialIcons name="warning" size={15} color={theme.colors.onErrorContainer} />
                 </View>
               </View>
-              <Text style={[styles.kpiValue, { color: textPrimary }]}>{totalDetected}</Text>
+              <Text style={[styles.kpiValue, { color: textPrimary }]} numberOfLines={1}>
+                {totalDetected}
+              </Text>
               <View style={styles.kpiTrend}>
-                <MaterialIcons name="priority-high" size={14} color={theme.colors.error} />
-                <Text style={[styles.kpiTrendText, { color: theme.colors.error }]}>
+                <MaterialIcons name="priority-high" size={13} color={theme.colors.error} />
+                <Text
+                  style={[styles.kpiTrendText, { color: theme.colors.error }]}
+                  numberOfLines={1}
+                >
                   {criticalCount} Critical
                 </Text>
               </View>
@@ -813,21 +821,25 @@ export function AdminAnalyticsScreen() {
 
             <View style={[styles.kpiCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
               <View style={styles.kpiHeader}>
-                <Text style={[styles.kpiLabel, { color: textSecondary }]}>Pending Review</Text>
+                <Text style={[styles.kpiLabel, { color: textSecondary }]} numberOfLines={1}>
+                  Pending Review
+                </Text>
                 <View
                   style={[styles.kpiIconBox, { backgroundColor: theme.colors.secondaryContainer }]}
                 >
                   <MaterialIcons
                     name="hourglass-top"
-                    size={16}
+                    size={15}
                     color={theme.colors.onSecondaryContainer}
                   />
                 </View>
               </View>
-              <Text style={[styles.kpiValue, { color: textPrimary }]}>{pendingCount}</Text>
+              <Text style={[styles.kpiValue, { color: textPrimary }]} numberOfLines={1}>
+                {pendingCount}
+              </Text>
               <View style={styles.kpiTrend}>
                 <MaterialIcons name="inbox" size={13} color={textSecondary} />
-                <Text style={[styles.kpiTrendText, { color: textSecondary }]}>
+                <Text style={[styles.kpiTrendText, { color: textSecondary }]} numberOfLines={1}>
                   Awaiting dispatch
                 </Text>
               </View>
@@ -835,21 +847,25 @@ export function AdminAnalyticsScreen() {
 
             <View style={[styles.kpiCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
               <View style={styles.kpiHeader}>
-                <Text style={[styles.kpiLabel, { color: textSecondary }]}>In Progress</Text>
+                <Text style={[styles.kpiLabel, { color: textSecondary }]} numberOfLines={1}>
+                  In Progress
+                </Text>
                 <View
                   style={[styles.kpiIconBox, { backgroundColor: theme.colors.tertiaryContainer }]}
                 >
                   <MaterialIcons
                     name="engineering"
-                    size={16}
+                    size={15}
                     color={theme.colors.onTertiaryContainer}
                   />
                 </View>
               </View>
-              <Text style={[styles.kpiValue, { color: textPrimary }]}>{inProgressCount}</Text>
+              <Text style={[styles.kpiValue, { color: textPrimary }]} numberOfLines={1}>
+                {inProgressCount}
+              </Text>
               <View style={styles.kpiTrend}>
                 <MaterialIcons name="construction" size={13} color={theme.colors.primary} />
-                <Text style={[styles.kpiTrendText, { color: textSecondary }]}>
+                <Text style={[styles.kpiTrendText, { color: textSecondary }]} numberOfLines={1}>
                   Assigned / Active
                 </Text>
               </View>
@@ -857,15 +873,22 @@ export function AdminAnalyticsScreen() {
 
             <View style={[styles.kpiCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
               <View style={styles.kpiHeader}>
-                <Text style={[styles.kpiLabel, { color: textSecondary }]}>Resolution Rate</Text>
+                <Text style={[styles.kpiLabel, { color: textSecondary }]} numberOfLines={1}>
+                  Resolution Rate
+                </Text>
                 <View style={[styles.kpiIconBox, { backgroundColor: theme.colors.primaryFixed }]}>
-                  <MaterialIcons name="verified" size={16} color={theme.colors.onPrimaryFixed} />
+                  <MaterialIcons name="verified" size={15} color={theme.colors.onPrimaryFixed} />
                 </View>
               </View>
-              <Text style={[styles.kpiValue, { color: textPrimary }]}>{resolutionRate}%</Text>
+              <Text style={[styles.kpiValue, { color: textPrimary }]} numberOfLines={1}>
+                {resolutionRate}%
+              </Text>
               <View style={styles.kpiTrend}>
                 <MaterialIcons name="check-circle" size={13} color={theme.colors.tertiary} />
-                <Text style={[styles.kpiTrendText, { color: theme.colors.tertiary }]}>
+                <Text
+                  style={[styles.kpiTrendText, { color: theme.colors.tertiary }]}
+                  numberOfLines={1}
+                >
                   {resolvedCount} resolved
                 </Text>
               </View>
@@ -877,13 +900,13 @@ export function AdminAnalyticsScreen() {
             <View style={styles.cardHeader}>
               <View style={styles.cardHeaderLeft}>
                 <MaterialIcons name="create-new-folder" size={20} color={theme.colors.primary} />
-                <Text style={[styles.cardTitle, { color: textPrimary }]}>
-                  New Road Analysis Section
+                <Text style={[styles.cardTitle, { color: textPrimary }]} numberOfLines={1}>
+                  New Analysis Section
                 </Text>
               </View>
             </View>
             <Text style={[styles.sectionHelpText, { color: textSecondary }]}>
-              Group 10–11+ road images together in one section so pothole & crack outputs stay organized. Leave blank to use default naming ({defaultSectionPlaceholder}).
+              Analyze 10–11+ road images together in one section so pothole & crack outputs stay grouped. Leave blank for "{defaultSectionPlaceholder}".
             </Text>
 
             <TextInput
@@ -891,7 +914,7 @@ export function AdminAnalyticsScreen() {
                 styles.sectionNameInput,
                 { backgroundColor: surfaceMuted, borderColor: cardBorder, color: textPrimary },
               ]}
-              placeholder={`Section name (default: ${defaultSectionPlaceholder})`}
+              placeholder={`Default: ${defaultSectionPlaceholder}`}
               placeholderTextColor={isDark ? '#71717a' : '#9ca3af'}
               value={newSectionName}
               onChangeText={setNewSectionName}
@@ -912,7 +935,7 @@ export function AdminAnalyticsScreen() {
             <View style={styles.cardHeader}>
               <View style={styles.cardHeaderLeft}>
                 <MaterialIcons name="folder-copy" size={20} color={theme.colors.primary} />
-                <Text style={[styles.cardTitle, { color: textPrimary }]}>
+                <Text style={[styles.cardTitle, { color: textPrimary }]} numberOfLines={1}>
                   Analysis Sections ({sections.length})
                 </Text>
               </View>
@@ -943,17 +966,27 @@ export function AdminAnalyticsScreen() {
                       ]}
                     >
                       <View style={styles.sectionCardTop}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={[styles.sectionCardTitle, { color: textPrimary }]}>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text
+                            style={[styles.sectionCardTitle, { color: textPrimary }]}
+                            numberOfLines={1}
+                            ellipsizeMode="tail"
+                          >
                             {section.name}
                           </Text>
-                          <Text style={[styles.sectionCardMeta, { color: textSecondary }]}>
+                          <Text
+                            style={[styles.sectionCardMeta, { color: textSecondary }]}
+                            numberOfLines={1}
+                          >
                             {modelName} • {new Date(section.updatedAt).toLocaleDateString()}
                           </Text>
                         </View>
                         <View style={styles.sectionIconActions}>
                           <TouchableOpacity
-                            style={[styles.iconMiniBtn, { backgroundColor: cardBg, borderColor: cardBorder }]}
+                            style={[
+                              styles.iconMiniBtn,
+                              { backgroundColor: cardBg, borderColor: cardBorder },
+                            ]}
                             onPress={() => {
                               setRenameTarget({ id: section.id, name: section.name });
                               setRenameDraft(section.name);
@@ -962,44 +995,51 @@ export function AdminAnalyticsScreen() {
                             <MaterialIcons name="edit" size={16} color={textSecondary} />
                           </TouchableOpacity>
                           <TouchableOpacity
-                            style={[styles.iconMiniBtn, { backgroundColor: cardBg, borderColor: cardBorder }]}
+                            style={[
+                              styles.iconMiniBtn,
+                              { backgroundColor: cardBg, borderColor: cardBorder },
+                            ]}
                             onPress={() => handleDeleteSection(section)}
                           >
-                            <MaterialIcons name="delete-outline" size={16} color={theme.colors.error} />
+                            <MaterialIcons
+                              name="delete-outline"
+                              size={16}
+                              color={theme.colors.error}
+                            />
                           </TouchableOpacity>
                         </View>
                       </View>
 
-                      <View style={styles.sectionMetricsStrip}>
-                        <View style={styles.sectionMetricPill}>
+                      <View style={styles.sectionMetricsGrid}>
+                        <View style={[styles.sectionMetricPill, { backgroundColor: cardBg }]}>
                           <Text style={[styles.sectionMetricVal, { color: textPrimary }]}>
                             {summary.imageCount}
                           </Text>
-                          <Text style={[styles.sectionMetricLbl, { color: textSecondary }]}>
+                          <Text style={[styles.sectionMetricLbl, { color: textSecondary }]} numberOfLines={1}>
                             Images
                           </Text>
                         </View>
-                        <View style={styles.sectionMetricPill}>
+                        <View style={[styles.sectionMetricPill, { backgroundColor: cardBg }]}>
                           <Text style={[styles.sectionMetricVal, { color: '#d97706' }]}>
                             {summary.potholeCount}
                           </Text>
-                          <Text style={[styles.sectionMetricLbl, { color: textSecondary }]}>
+                          <Text style={[styles.sectionMetricLbl, { color: textSecondary }]} numberOfLines={1}>
                             Potholes
                           </Text>
                         </View>
-                        <View style={styles.sectionMetricPill}>
+                        <View style={[styles.sectionMetricPill, { backgroundColor: cardBg }]}>
                           <Text style={[styles.sectionMetricVal, { color: theme.colors.primary }]}>
                             {summary.totalDefects}
                           </Text>
-                          <Text style={[styles.sectionMetricLbl, { color: textSecondary }]}>
+                          <Text style={[styles.sectionMetricLbl, { color: textSecondary }]} numberOfLines={1}>
                             Defects
                           </Text>
                         </View>
-                        <View style={styles.sectionMetricPill}>
+                        <View style={[styles.sectionMetricPill, { backgroundColor: cardBg }]}>
                           <Text style={[styles.sectionMetricVal, { color: theme.colors.error }]}>
                             {summary.highCount}
                           </Text>
-                          <Text style={[styles.sectionMetricLbl, { color: textSecondary }]}>
+                          <Text style={[styles.sectionMetricLbl, { color: textSecondary }]} numberOfLines={1}>
                             High Sev
                           </Text>
                         </View>
@@ -1020,58 +1060,66 @@ export function AdminAnalyticsScreen() {
             )}
           </View>
 
-          {renderServerAndModelControls(false)}
+          {renderModelSelector(false)}
 
           <View style={{ height: 96 }} />
         </ScrollView>
       ) : (
         /* ════════════════════════════════════════════════════════════════════
-           INSIDE ACTIVE SECTION (Batch 10-11 Images & Section-Wise Pothole Output)
+           INSIDE ACTIVE SECTION
            ════════════════════════════════════════════════════════════════════ */
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Section Summary Card */}
+          {/* Section Output Summary (2x2 clean grid — zero overflow) */}
           {activeSummary ? (
             <View style={[styles.card, { backgroundColor: cardBg, borderColor: cardBorder }]}>
               <View style={styles.cardHeader}>
                 <View style={styles.cardHeaderLeft}>
                   <MaterialIcons name="summarize" size={20} color={theme.colors.primary} />
-                  <Text style={[styles.cardTitle, { color: textPrimary }]}>
-                    Section Output Summary
+                  <Text style={[styles.cardTitle, { color: textPrimary }]} numberOfLines={1}>
+                    Section Summary
                   </Text>
                 </View>
-                <Text style={[styles.latencyText, { color: textSecondary }]}>
+                <Text style={[styles.latencyText, { color: textSecondary }]} numberOfLines={1}>
                   {activeSummary.analyzedCount}/{activeSummary.imageCount} analyzed
                 </Text>
               </View>
 
-              <View style={styles.summaryGrid4}>
-                <View style={[styles.summaryBox, { backgroundColor: surfaceMuted }]}>
+              <View style={styles.summaryGrid2x2}>
+                <View style={[styles.summaryBox2x2, { backgroundColor: surfaceMuted }]}>
                   <Text style={[styles.summaryVal, { color: textPrimary }]}>
                     {activeSummary.imageCount}
                   </Text>
-                  <Text style={[styles.summaryLbl, { color: textSecondary }]}>Images</Text>
+                  <Text style={[styles.summaryLbl, { color: textSecondary }]} numberOfLines={1}>
+                    Total Images
+                  </Text>
                 </View>
-                <View style={[styles.summaryBox, { backgroundColor: '#FFBE0020' }]}>
+                <View style={[styles.summaryBox2x2, { backgroundColor: '#FFBE0020' }]}>
                   <Text style={[styles.summaryVal, { color: '#d97706' }]}>
                     {activeSummary.potholeCount}
                   </Text>
-                  <Text style={[styles.summaryLbl, { color: '#b45309' }]}>Potholes (D40)</Text>
+                  <Text style={[styles.summaryLbl, { color: '#b45309' }]} numberOfLines={1}>
+                    Potholes (D40)
+                  </Text>
                 </View>
-                <View style={[styles.summaryBox, { backgroundColor: surfaceMuted }]}>
+                <View style={[styles.summaryBox2x2, { backgroundColor: surfaceMuted }]}>
                   <Text style={[styles.summaryVal, { color: theme.colors.primary }]}>
                     {activeSummary.totalDefects}
                   </Text>
-                  <Text style={[styles.summaryLbl, { color: textSecondary }]}>All Defects</Text>
+                  <Text style={[styles.summaryLbl, { color: textSecondary }]} numberOfLines={1}>
+                    All Defects
+                  </Text>
                 </View>
-                <View style={[styles.summaryBox, { backgroundColor: '#dc262615' }]}>
+                <View style={[styles.summaryBox2x2, { backgroundColor: '#dc262615' }]}>
                   <Text style={[styles.summaryVal, { color: '#dc2626' }]}>
                     {activeSummary.highCount}
                   </Text>
-                  <Text style={[styles.summaryLbl, { color: '#dc2626' }]}>High Sev</Text>
+                  <Text style={[styles.summaryLbl, { color: '#dc2626' }]} numberOfLines={1}>
+                    High Severity
+                  </Text>
                 </View>
               </View>
 
@@ -1085,8 +1133,8 @@ export function AdminAnalyticsScreen() {
                     ]}
                   >
                     <View style={[styles.classColorDot, { backgroundColor: cls.color }]} />
-                    <Text style={[styles.classSummaryText, { color: textPrimary }]}>
-                      {cls.code}: {activeSummary.classCounts[cls.code]}
+                    <Text style={[styles.classSummaryText, { color: textPrimary }]} numberOfLines={1}>
+                      {cls.code} {cls.shortLabel}: {activeSummary.classCounts[cls.code]}
                     </Text>
                   </View>
                 ))}
@@ -1099,8 +1147,8 @@ export function AdminAnalyticsScreen() {
             <View style={styles.cardHeader}>
               <View style={styles.cardHeaderLeft}>
                 <MaterialIcons name="add-photo-alternate" size={20} color={theme.colors.primary} />
-                <Text style={[styles.cardTitle, { color: textPrimary }]}>
-                  Add Road Images to Section
+                <Text style={[styles.cardTitle, { color: textPrimary }]} numberOfLines={1}>
+                  Add Road Images
                 </Text>
               </View>
               <TouchableOpacity
@@ -1108,8 +1156,8 @@ export function AdminAnalyticsScreen() {
                 onPress={() => setShowSettings((s) => !s)}
               >
                 <MaterialIcons name="tune" size={15} color={theme.colors.primary} />
-                <Text style={styles.settingsToggleText}>
-                  {showSettings ? 'Hide Config' : 'Model Config'}
+                <Text style={styles.settingsToggleText} numberOfLines={1}>
+                  {showSettings ? 'Hide Config' : 'Config'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -1121,7 +1169,9 @@ export function AdminAnalyticsScreen() {
                 disabled={batchProgress.running}
               >
                 <MaterialIcons name="photo-library" size={18} color={theme.colors.primary} />
-                <Text style={[styles.sourceBtnText, { color: textPrimary }]}>Gallery (Multi)</Text>
+                <Text style={[styles.sourceBtnText, { color: textPrimary }]} numberOfLines={1}>
+                  Gallery
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.sourceBtn, { backgroundColor: surfaceMuted, borderColor: cardBorder }]}
@@ -1129,7 +1179,9 @@ export function AdminAnalyticsScreen() {
                 disabled={batchProgress.running}
               >
                 <MaterialIcons name="photo-camera" size={18} color={theme.colors.primary} />
-                <Text style={[styles.sourceBtnText, { color: textPrimary }]}>Camera</Text>
+                <Text style={[styles.sourceBtnText, { color: textPrimary }]} numberOfLines={1}>
+                  Camera
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.sourceBtn, { backgroundColor: surfaceMuted, borderColor: cardBorder }]}
@@ -1140,13 +1192,15 @@ export function AdminAnalyticsScreen() {
                 disabled={batchProgress.running}
               >
                 <MaterialIcons name="collections" size={18} color={theme.colors.primary} />
-                <Text style={[styles.sourceBtnText, { color: textPrimary }]}>Reports</Text>
+                <Text style={[styles.sourceBtnText, { color: textPrimary }]} numberOfLines={1}>
+                  Reports
+                </Text>
               </TouchableOpacity>
             </View>
 
             {showSettings ? (
               <View style={styles.settingsDrawer}>
-                {renderServerAndModelControls(true)}
+                {renderModelSelector(true)}
 
                 <View style={styles.controlsGrid}>
                   <View
@@ -1155,11 +1209,11 @@ export function AdminAnalyticsScreen() {
                       { backgroundColor: surfaceMuted, borderColor: cardBorder },
                     ]}
                   >
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.controlLabel, { color: textPrimary }]}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={[styles.controlLabel, { color: textPrimary }]} numberOfLines={1}>
                         Confidence Threshold
                       </Text>
-                      <Text style={[styles.controlSub, { color: textSecondary }]}>
+                      <Text style={[styles.controlSub, { color: textSecondary }]} numberOfLines={1}>
                         0.10 – 0.90 (default 0.25)
                       </Text>
                     </View>
@@ -1188,11 +1242,11 @@ export function AdminAnalyticsScreen() {
                       { backgroundColor: surfaceMuted, borderColor: cardBorder },
                     ]}
                   >
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.controlLabel, { color: textPrimary }]}>
-                        Overlap / IoU Threshold
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={[styles.controlLabel, { color: textPrimary }]} numberOfLines={1}>
+                        IoU / Overlap Filter
                       </Text>
-                      <Text style={[styles.controlSub, { color: textSecondary }]}>
+                      <Text style={[styles.controlSub, { color: textSecondary }]} numberOfLines={1}>
                         0.20 – 0.80 (default 0.50)
                       </Text>
                     </View>
@@ -1221,12 +1275,12 @@ export function AdminAnalyticsScreen() {
                       { backgroundColor: surfaceMuted, borderColor: cardBorder },
                     ]}
                   >
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.controlLabel, { color: textPrimary }]}>
-                        Max Detections / Image
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={[styles.controlLabel, { color: textPrimary }]} numberOfLines={1}>
+                        Max Detections
                       </Text>
-                      <Text style={[styles.controlSub, { color: textSecondary }]}>
-                        10 – 300 (default 100)
+                      <Text style={[styles.controlSub, { color: textSecondary }]} numberOfLines={1}>
+                        10 – 300 per image
                       </Text>
                     </View>
                     <View style={styles.stepper}>
@@ -1266,7 +1320,11 @@ export function AdminAnalyticsScreen() {
                         onPress={() => toggleClass(cls.code)}
                       >
                         <View style={[styles.classColorDot, { backgroundColor: cls.color }]} />
-                        <Text style={[styles.classChipText, { color: textPrimary }]}>
+                        <Text
+                          style={[styles.classChipText, { color: textPrimary }]}
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                        >
                           {cls.code} {cls.shortLabel}
                         </Text>
                         <MaterialIcons
@@ -1318,7 +1376,7 @@ export function AdminAnalyticsScreen() {
                     disabled={batchProgress.running}
                   >
                     <MaterialIcons name="analytics" size={20} color="#ffffff" />
-                    <Text style={styles.runBtnText}>
+                    <Text style={styles.runBtnText} numberOfLines={1}>
                       Analyze {activeSummary.pendingCount} Pending
                     </Text>
                   </TouchableOpacity>
@@ -1329,7 +1387,7 @@ export function AdminAnalyticsScreen() {
                     disabled={batchProgress.running}
                   >
                     <MaterialIcons name="refresh" size={20} color="#ffffff" />
-                    <Text style={styles.runBtnText}>
+                    <Text style={styles.runBtnText} numberOfLines={1}>
                       Re-analyze All ({activeSection.items.length})
                     </Text>
                   </TouchableOpacity>
@@ -1338,13 +1396,13 @@ export function AdminAnalyticsScreen() {
             ) : null}
           </View>
 
-          {/* Section-Wise Output Results (All Images in This Section) */}
+          {/* Section-Wise Output Results */}
           <View style={[styles.card, { backgroundColor: cardBg, borderColor: cardBorder }]}>
             <View style={styles.cardHeader}>
               <View style={styles.cardHeaderLeft}>
                 <MaterialIcons name="view-agenda" size={20} color={theme.colors.primary} />
-                <Text style={[styles.cardTitle, { color: textPrimary }]}>
-                  Section Image Outputs ({filteredSectionItems.length})
+                <Text style={[styles.cardTitle, { color: textPrimary }]} numberOfLines={1}>
+                  Section Outputs ({filteredSectionItems.length})
                 </Text>
               </View>
             </View>
@@ -1405,6 +1463,7 @@ export function AdminAnalyticsScreen() {
                         { color: textSecondary },
                         sectionFilter === f.key && styles.filterPillTextActive,
                       ]}
+                      numberOfLines={1}
                     >
                       {f.label}
                     </Text>
@@ -1423,8 +1482,8 @@ export function AdminAnalyticsScreen() {
                 </Text>
                 <Text style={[styles.emptySectionSub, { color: textSecondary }]}>
                   {activeSection.items.length === 0
-                    ? 'Use Gallery (Multi) above to add 10–11 road photos into this section.'
-                    : 'Try switching to the All filter tab.'}
+                    ? 'Tap Gallery above to select 10–11 road photos for this section.'
+                    : 'Switch to the All filter tab to see all images.'}
                 </Text>
               </View>
             ) : (
@@ -1455,8 +1514,12 @@ export function AdminAnalyticsScreen() {
                         activeOpacity={0.8}
                       >
                         <Image source={{ uri: item.uri }} style={styles.itemThumb} />
-                        <View style={{ flex: 1 }}>
-                          <Text style={[styles.itemTitle, { color: textPrimary }]} numberOfLines={1}>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text
+                            style={[styles.itemTitle, { color: textPrimary }]}
+                            numberOfLines={1}
+                            ellipsizeMode="tail"
+                          >
                             #{idx + 1} • {item.filename}
                           </Text>
                           {item.result ? (
@@ -1473,23 +1536,27 @@ export function AdminAnalyticsScreen() {
                                         : '#16a34a',
                                   },
                                 ]}
+                                numberOfLines={1}
                               >
                                 {dets.length === 0
                                   ? 'Clean (0 defects)'
                                   : `${potholes} Pothole${potholes === 1 ? '' : 's'} • ${dets.length} Defect${dets.length === 1 ? '' : 's'}`}
                               </Text>
                               {item.result.inference_ms ? (
-                                <Text style={[styles.itemLatency, { color: textSecondary }]}>
+                                <Text style={[styles.itemLatency, { color: textSecondary }]} numberOfLines={1}>
                                   • {item.result.inference_ms}ms
                                 </Text>
                               ) : null}
                             </View>
                           ) : item.error ? (
-                            <Text style={[styles.itemStatusText, { color: theme.colors.error }]} numberOfLines={1}>
-                              Error: {item.error}
+                            <Text
+                              style={[styles.itemStatusText, { color: theme.colors.error }]}
+                              numberOfLines={1}
+                            >
+                              {item.error}
                             </Text>
                           ) : (
-                            <Text style={[styles.itemStatusText, { color: textSecondary }]}>
+                            <Text style={[styles.itemStatusText, { color: textSecondary }]} numberOfLines={1}>
                               Pending analysis
                             </Text>
                           )}
@@ -1509,7 +1576,6 @@ export function AdminAnalyticsScreen() {
 
                       {isExpanded ? (
                         <View style={[styles.expandedBody, { borderTopColor: cardBorder }]}>
-                          {/* Annotated Image Preview */}
                           <View
                             onLayout={handlePreviewLayout}
                             style={[
@@ -1548,7 +1614,7 @@ export function AdminAnalyticsScreen() {
                                     ]}
                                   >
                                     <View style={[styles.bboxTag, { backgroundColor: color }]}>
-                                      <Text style={styles.bboxTagText}>
+                                      <Text style={styles.bboxTagText} numberOfLines={1}>
                                         {det.damage_code} {Math.round(det.confidence * 100)}%
                                       </Text>
                                     </View>
@@ -1557,7 +1623,6 @@ export function AdminAnalyticsScreen() {
                               })}
                           </View>
 
-                          {/* Per-Image Detections */}
                           {dets.length > 0 ? (
                             <View style={styles.detectionList}>
                               {dets.map((det, dIdx) => {
@@ -1586,6 +1651,7 @@ export function AdminAnalyticsScreen() {
                                         />
                                         <Text
                                           style={[styles.detectionTitle, { color: textPrimary }]}
+                                          numberOfLines={1}
                                         >
                                           {det.damage_type}
                                         </Text>
@@ -1603,7 +1669,7 @@ export function AdminAnalyticsScreen() {
                                     </View>
                                     <View style={styles.detectionMetaRow}>
                                       <Text style={[styles.detectionMeta, { color: textSecondary }]}>
-                                        Confidence: {(det.confidence * 100).toFixed(1)}%
+                                        Conf: {(det.confidence * 100).toFixed(1)}%
                                       </Text>
                                       <Text style={[styles.detectionMeta, { color: textSecondary }]}>
                                         Box: [{det.bbox_xyxy.map((n) => Math.round(n)).join(', ')}]
@@ -1629,7 +1695,11 @@ export function AdminAnalyticsScreen() {
                               onPress={() => runBatchOnItems([item])}
                               disabled={batchProgress.running}
                             >
-                              <MaterialIcons name="play-arrow" size={18} color={theme.colors.primary} />
+                              <MaterialIcons
+                                name="play-arrow"
+                                size={18}
+                                color={theme.colors.primary}
+                              />
                               <Text style={styles.singleRunText}>
                                 {item.result ? 'Re-run Model on Image' : 'Analyze This Image'}
                               </Text>
@@ -1661,7 +1731,12 @@ export function AdminAnalyticsScreen() {
             <TextInput
               style={[
                 styles.sectionNameInput,
-                { backgroundColor: surfaceMuted, borderColor: cardBorder, color: textPrimary, marginTop: 12 },
+                {
+                  backgroundColor: surfaceMuted,
+                  borderColor: cardBorder,
+                  color: textPrimary,
+                  marginTop: 12,
+                },
               ]}
               value={renameDraft}
               onChangeText={setRenameDraft}
@@ -1678,6 +1753,51 @@ export function AdminAnalyticsScreen() {
               </TouchableOpacity>
               <TouchableOpacity style={styles.renameSaveBtn} onPress={handleSaveRename}>
                 <Text style={styles.renameSaveText}>Save Name</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Optional Advanced Engine Endpoint Modal (hidden from main flow) */}
+      <Modal
+        visible={endpointModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEndpointModalVisible(false)}
+      >
+        <View style={styles.modalCenterOverlay}>
+          <View style={[styles.renameModalCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+            <Text style={[styles.modalTitle, { color: textPrimary }]}>Model Engine Endpoint</Text>
+            <Text style={[styles.sectionHelpText, { color: textSecondary, marginTop: 6 }]}>
+              CivicRoad automatically connects to your local ONNX runner. Override only if hosted remotely.
+            </Text>
+            <TextInput
+              style={[
+                styles.sectionNameInput,
+                {
+                  backgroundColor: surfaceMuted,
+                  borderColor: cardBorder,
+                  color: textPrimary,
+                  marginTop: 12,
+                },
+              ]}
+              value={endpointDraft}
+              onChangeText={setEndpointDraft}
+              placeholder="http://192.168.1.12:8000"
+              placeholderTextColor={isDark ? '#71717a' : '#9ca3af'}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <View style={styles.renameActions}>
+              <TouchableOpacity
+                style={[styles.renameCancelBtn, { backgroundColor: surfaceMuted }]}
+                onPress={() => setEndpointModalVisible(false)}
+              >
+                <Text style={[styles.renameCancelText, { color: textPrimary }]}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.renameSaveBtn} onPress={handleSaveCustomEndpoint}>
+                <Text style={styles.renameSaveText}>Connect</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -1721,11 +1841,17 @@ export function AdminAnalyticsScreen() {
                     }
                   >
                     <Image source={{ uri: c.geoTagImage.uri }} style={styles.reportThumb} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.reportPickTitle, { color: textPrimary }]} numberOfLines={1}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text
+                        style={[styles.reportPickTitle, { color: textPrimary }]}
+                        numberOfLines={1}
+                      >
                         {c.title}
                       </Text>
-                      <Text style={[styles.reportPickSub, { color: textSecondary }]} numberOfLines={1}>
+                      <Text
+                        style={[styles.reportPickSub, { color: textSecondary }]}
+                        numberOfLines={1}
+                      >
                         {c.id} • {c.location.street}
                       </Text>
                     </View>
@@ -1777,16 +1903,17 @@ const styles = StyleSheet.create({
   activeSectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
   exitSectionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
     paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 10,
     borderWidth: 1,
+    flexShrink: 0,
   },
   exitSectionText: {
     fontFamily: theme.typography.fontFamily,
@@ -1795,13 +1922,14 @@ const styles = StyleSheet.create({
   },
   activeSectionTitleWrap: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
   activeSectionTitle: {
     fontFamily: theme.typography.fontFamily,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
     flexShrink: 1,
   },
@@ -1812,12 +1940,32 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 10,
+    flexShrink: 0,
   },
   modelHeaderBadgeText: {
     fontFamily: theme.typography.fontFamily,
     fontSize: 11,
     fontWeight: '700',
     color: theme.colors.primary,
+  },
+  enginePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+    flexShrink: 0,
+  },
+  engineDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  enginePillText: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 11,
+    fontWeight: '700',
   },
   rangeScroller: {
     marginTop: 12,
@@ -1850,10 +1998,12 @@ const styles = StyleSheet.create({
   kpiGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    justifyContent: 'space-between',
+    rowGap: 10,
   },
   kpiCard: {
     width: '48.5%',
+    minWidth: 0,
     padding: 12,
     borderRadius: 14,
     borderWidth: 1,
@@ -1863,8 +2013,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
   },
   kpiLabel: {
+    flex: 1,
+    minWidth: 0,
     fontFamily: theme.typography.fontFamily,
     fontSize: 11,
     fontWeight: '600',
@@ -1875,6 +2028,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   kpiValue: {
     fontFamily: theme.typography.fontFamily,
@@ -1890,6 +2044,8 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   kpiTrendText: {
+    flex: 1,
+    minWidth: 0,
     fontFamily: theme.typography.fontFamily,
     fontSize: 11,
     fontWeight: '500',
@@ -1904,13 +2060,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
   cardHeaderLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
   cardTitle: {
+    flexShrink: 1,
     fontFamily: theme.typography.fontFamily,
     fontSize: 16,
     fontWeight: '700',
@@ -1956,6 +2116,7 @@ const styles = StyleSheet.create({
   sectionIconActions: {
     flexDirection: 'row',
     gap: 6,
+    flexShrink: 0,
   },
   iconMiniBtn: {
     width: 32,
@@ -1965,17 +2126,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  sectionMetricsStrip: {
+  sectionMetricsGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
-    gap: 6,
+    rowGap: 6,
   },
   sectionMetricPill: {
-    flex: 1,
+    width: '23.5%',
+    minWidth: 0,
     alignItems: 'center',
-    paddingVertical: 6,
+    paddingVertical: 7,
+    paddingHorizontal: 4,
     borderRadius: 8,
-    backgroundColor: 'rgba(128,128,128,0.08)',
   },
   sectionMetricVal: {
     fontFamily: theme.typography.fontFamily,
@@ -1985,6 +2148,7 @@ const styles = StyleSheet.create({
   sectionMetricLbl: {
     fontFamily: theme.typography.fontFamily,
     fontSize: 10,
+    marginTop: 1,
   },
   enterSectionBtn: {
     height: 40,
@@ -2017,27 +2181,30 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textAlign: 'center',
   },
-  summaryGrid4: {
+  summaryGrid2x2: {
     flexDirection: 'row',
-    gap: 8,
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 8,
   },
-  summaryBox: {
-    flex: 1,
+  summaryBox2x2: {
+    width: '48.5%',
+    minWidth: 0,
     alignItems: 'center',
-    paddingVertical: 10,
-    borderRadius: 10,
+    paddingVertical: 11,
+    paddingHorizontal: 8,
+    borderRadius: 12,
   },
   summaryVal: {
     fontFamily: theme.typography.fontFamily,
-    fontSize: 17,
+    fontSize: 19,
     fontWeight: '800',
   },
   summaryLbl: {
     fontFamily: theme.typography.fontFamily,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '600',
     marginTop: 2,
-    textAlign: 'center',
   },
   classSummaryRow: {
     flexDirection: 'row',
@@ -2048,8 +2215,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
     borderRadius: 8,
     borderWidth: 1,
   },
@@ -2063,8 +2230,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: 8,
+    flexShrink: 0,
   },
   settingsToggleText: {
     fontFamily: theme.typography.fontFamily,
@@ -2075,16 +2243,6 @@ const styles = StyleSheet.create({
   settingsDrawer: {
     gap: 12,
     marginTop: 4,
-  },
-  onnxBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  onnxBadgeText: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 10,
-    fontWeight: '700',
   },
   modelSelectorList: {
     gap: 8,
@@ -2099,11 +2257,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
-  modelOptionTitleRow: {
+  modelOptionLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+    flexWrap: 'wrap',
   },
   modelOptionName: {
     fontFamily: theme.typography.fontFamily,
@@ -2124,6 +2286,7 @@ const styles = StyleSheet.create({
     fontFamily: theme.typography.fontFamily,
     fontSize: 11,
     fontWeight: '600',
+    flexShrink: 0,
   },
   modelDescText: {
     fontFamily: theme.typography.fontFamily,
@@ -2133,15 +2296,16 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     padding: 12,
-    gap: 10,
   },
   specMetricsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    gap: 4,
   },
   specMetricItem: {
     alignItems: 'center',
     flex: 1,
+    minWidth: 0,
   },
   specMetricVal: {
     fontFamily: theme.typography.fontFamily,
@@ -2153,78 +2317,21 @@ const styles = StyleSheet.create({
     fontSize: 10,
     marginTop: 2,
   },
-  specTensorRow: {
-    borderTopWidth: 1,
-    paddingTop: 8,
-  },
-  specTensorText: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 11,
-  },
-  statusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  statusDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-  },
-  statusPillText: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  serverRow: {
-    flexDirection: 'row',
-    gap: 8,
-    alignItems: 'center',
-  },
-  serverInput: {
-    flex: 1,
-    minHeight: 44,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 13,
-  },
-  connectBtn: {
-    height: 44,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    backgroundColor: theme.colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  connectBtnText: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#ffffff',
-  },
-  serverHint: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 11,
-  },
   sourceBtnRow: {
     flexDirection: 'row',
     gap: 8,
   },
   sourceBtn: {
     flex: 1,
+    minWidth: 0,
     height: 42,
+    paddingHorizontal: 6,
     borderRadius: 10,
     borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
   },
   sourceBtnText: {
     fontFamily: theme.typography.fontFamily,
@@ -2255,6 +2362,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 0,
   },
   stepBtn: {
     width: 30,
@@ -2280,14 +2388,16 @@ const styles = StyleSheet.create({
   classGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    justifyContent: 'space-between',
+    rowGap: 8,
   },
   classChip: {
     width: '48.5%',
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 8,
     borderRadius: 10,
     borderWidth: 1,
@@ -2296,9 +2406,11 @@ const styles = StyleSheet.create({
     width: 10,
     height: 10,
     borderRadius: 5,
+    flexShrink: 0,
   },
   classChipText: {
     flex: 1,
+    minWidth: 0,
     fontFamily: theme.typography.fontFamily,
     fontSize: 11,
     fontWeight: '600',
@@ -2315,6 +2427,7 @@ const styles = StyleSheet.create({
   },
   progressText: {
     flex: 1,
+    minWidth: 0,
     fontFamily: theme.typography.fontFamily,
     fontSize: 12,
     fontWeight: '600',
@@ -2336,6 +2449,7 @@ const styles = StyleSheet.create({
     fontFamily: theme.typography.fontFamily,
     fontSize: 12,
     color: theme.colors.error,
+    lineHeight: 17,
   },
   runBtn: {
     height: 46,
@@ -2356,6 +2470,7 @@ const styles = StyleSheet.create({
     fontFamily: theme.typography.fontFamily,
     fontSize: 11,
     fontWeight: '600',
+    flexShrink: 0,
   },
   filterPillsRow: {
     gap: 6,
@@ -2394,6 +2509,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 8,
+    flexShrink: 0,
   },
   itemTitle: {
     fontFamily: theme.typography.fontFamily,
@@ -2407,6 +2523,7 @@ const styles = StyleSheet.create({
     marginTop: 3,
   },
   itemStatusText: {
+    flexShrink: 1,
     fontFamily: theme.typography.fontFamily,
     fontSize: 12,
     fontWeight: '600',
@@ -2414,9 +2531,11 @@ const styles = StyleSheet.create({
   itemLatency: {
     fontFamily: theme.typography.fontFamily,
     fontSize: 11,
+    flexShrink: 0,
   },
   itemRemoveBtn: {
     padding: 4,
+    flexShrink: 0,
   },
   expandedBody: {
     borderTopWidth: 1,
@@ -2462,20 +2581,24 @@ const styles = StyleSheet.create({
     padding: 10,
     borderRadius: 10,
     borderWidth: 1,
-    gap: 5,
+    gap: 6,
   },
   detectionTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
   detectionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     flex: 1,
+    minWidth: 0,
   },
   detectionTitle: {
+    flex: 1,
+    minWidth: 0,
     fontFamily: theme.typography.fontFamily,
     fontSize: 13,
     fontWeight: '700',
@@ -2484,6 +2607,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
+    flexShrink: 0,
   },
   severityText: {
     fontFamily: theme.typography.fontFamily,
@@ -2492,7 +2616,9 @@ const styles = StyleSheet.create({
   },
   detectionMetaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
+    gap: 6,
   },
   detectionMeta: {
     fontFamily: theme.typography.fontFamily,
@@ -2599,6 +2725,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 8,
+    flexShrink: 0,
   },
   reportPickTitle: {
     fontFamily: theme.typography.fontFamily,

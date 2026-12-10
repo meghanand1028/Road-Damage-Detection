@@ -270,11 +270,68 @@ export async function autoConnectModelEngine(
 export interface AnalyzeParams {
   serverUrl?: string;
   imageUri: string;
+  imageBase64?: string;
   modelName: ModelKey;
   confThres: number;
   iouThres: number;
   maxDet: number;
   enabledClasses: DamageCode[];
+}
+
+const imageBase64Cache = new Map<string, string>();
+
+export function cacheImageBase64(uri: string, base64?: string | null): void {
+  if (uri && base64) {
+    imageBase64Cache.set(uri, base64);
+  }
+}
+
+function readBlobAsBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const idx = result.indexOf(',');
+      if (idx >= 0) {
+        resolve(result.slice(idx + 1));
+      } else if (result) {
+        resolve(result);
+      } else {
+        reject(new Error('Unable to read image data.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function readLocalUriAsBase64(uri: string): Promise<string> {
+  if (uri.startsWith('data:')) {
+    const commaIdx = uri.indexOf(',');
+    return commaIdx >= 0 ? uri.slice(commaIdx + 1) : uri;
+  }
+
+  const cached = imageBase64Cache.get(uri);
+  if (cached) return cached;
+
+  const blob: Blob = await new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.onload = () => {
+      if (xhr.response) {
+        resolve(xhr.response as Blob);
+      } else {
+        reject(new Error('Empty image response.'));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Unable to load selected image file.'));
+    xhr.responseType = 'blob';
+    xhr.open('GET', uri, true);
+    xhr.send(null);
+  });
+
+  const b64 = await readBlobAsBase64(blob);
+  imageBase64Cache.set(uri, b64);
+  return b64;
 }
 
 export async function analyzeRoadImage(params: AnalyzeParams): Promise<AnalysisResult> {
@@ -292,59 +349,43 @@ export async function analyzeRoadImage(params: AnalyzeParams): Promise<AnalysisR
   const authHeaders = await userSession.getAuthHeaders();
   const rawName = params.imageUri.split('/').pop()?.split('?')[0] || 'road_sample.jpg';
   const filename = /\.(jpe?g|png)$/i.test(rawName) ? rawName : `${rawName}.jpg`;
-  const mimeType = filename.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
   const isRemoteUrl = /^https?:\/\//i.test(params.imageUri);
+
+  let requestBody: Record<string, string>;
+  if (isRemoteUrl) {
+    requestBody = {
+      image_url: params.imageUri,
+      filename,
+      model_name: params.modelName,
+      conf_thres: params.confThres.toFixed(2),
+      iou_thres: params.iouThres.toFixed(2),
+      max_det: String(params.maxDet),
+    };
+  } else {
+    const imageBase64 = params.imageBase64 || (await readLocalUriAsBase64(params.imageUri));
+    requestBody = {
+      image_base64: imageBase64,
+      filename,
+      model_name: params.modelName,
+      conf_thres: params.confThres.toFixed(2),
+      iou_thres: params.iouThres.toFixed(2),
+      max_det: String(params.maxDet),
+    };
+  }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
 
   try {
-    let response: Response;
-    if (isRemoteUrl) {
-      response = await fetch(`${base}/predict`, {
-        method: 'POST',
-        headers: {
-          ...authHeaders,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          image_url: params.imageUri,
-          filename,
-          model_name: params.modelName,
-          conf_thres: params.confThres.toFixed(2),
-          iou_thres: params.iouThres.toFixed(2),
-          max_det: String(params.maxDet),
-        }),
-        signal: controller.signal,
-      });
-    } else {
-      const formData = new FormData();
-      if (Platform.OS === 'web') {
-        const blobRes = await fetch(params.imageUri);
-        const blob = await blobRes.blob();
-        formData.append('file', blob, filename);
-      } else {
-        formData.append('file', {
-          uri: params.imageUri,
-          name: filename,
-          type: mimeType,
-        } as any);
-      }
-
-      formData.append('model_name', params.modelName);
-      formData.append('conf_thres', params.confThres.toFixed(2));
-      formData.append('iou_thres', params.iouThres.toFixed(2));
-      formData.append('max_det', String(params.maxDet));
-
-      response = await fetch(`${base}/predict`, {
-        method: 'POST',
-        headers: {
-          ...authHeaders,
-        },
-        body: formData,
-        signal: controller.signal,
-      });
-    }
+    const response = await fetch(`${base}/predict`, {
+      method: 'POST',
+      headers: {
+        ...authHeaders,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(requestBody),
+      signal: controller.signal,
+    });
 
     const payload = await response.json().catch(() => null);
     if (!response.ok) {

@@ -22,6 +22,7 @@ import {
   AnalysisSection,
   analyzeRoadImage,
   autoConnectModelEngine,
+  cacheImageBase64,
   checkServerHealth,
   DAMAGE_CLASS_MAP,
   DAMAGE_CLASSES,
@@ -260,17 +261,21 @@ export function AdminAnalyticsScreen() {
         mediaTypes: ['images'],
         allowsMultipleSelection: true,
         selectionLimit: 0,
-        quality: 0.9,
+        quality: 0.85,
+        base64: true,
         exif: true,
       });
       if (!res.canceled && res.assets && res.assets.length > 0) {
-        const mapped: SectionImageItem[] = res.assets.map((asset, idx) => ({
-          id: createId(`img-${idx}`),
-          uri: asset.uri,
-          filename: asset.fileName || asset.uri.split('/').pop() || `Road_Image_${idx + 1}.jpg`,
-          naturalSize:
-            asset.width && asset.height ? { width: asset.width, height: asset.height } : undefined,
-        }));
+        const mapped: SectionImageItem[] = res.assets.map((asset, idx) => {
+          cacheImageBase64(asset.uri, asset.base64);
+          return {
+            id: createId(`img-${idx}`),
+            uri: asset.uri,
+            filename: asset.fileName || asset.uri.split('/').pop() || `Road_Image_${idx + 1}.jpg`,
+            naturalSize:
+              asset.width && asset.height ? { width: asset.width, height: asset.height } : undefined,
+          };
+        });
         appendItemsToActiveSection(mapped);
       }
     } catch {
@@ -287,11 +292,13 @@ export function AdminAnalyticsScreen() {
       }
       const res = await ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
-        quality: 0.9,
+        quality: 0.85,
+        base64: true,
         exif: true,
       });
       if (!res.canceled && res.assets && res.assets.length > 0) {
         const asset = res.assets[0];
+        cacheImageBase64(asset.uri, asset.base64);
         appendItemsToActiveSection([
           {
             id: createId('cam'),

@@ -482,3 +482,113 @@ export function summarizeSection(section: AnalysisSection): SectionSummary {
     classCounts,
   };
 }
+
+export interface WrittenSectionSummary {
+  conditionLabel: string;
+  conditionTone: 'critical' | 'moderate' | 'minor' | 'clean';
+  overviewText: string;
+  findings: string[];
+  recommendation: string;
+  shareText: string;
+}
+
+export function buildWrittenSectionSummary(section: AnalysisSection): WrittenSectionSummary | null {
+  const summary = summarizeSection(section);
+  if (summary.analyzedCount === 0) return null;
+
+  const modelName = RDD_MODELS.find((m) => m.key === section.modelKey)?.name || section.modelKey;
+  const damagedIndices: number[] = [];
+  const cleanIndices: number[] = [];
+  const potholeIndices: number[] = [];
+  const highSevIndices: number[] = [];
+  const crackIndices: number[] = [];
+
+  section.items.forEach((item, idx) => {
+    if (!item.result) return;
+    const imgNum = idx + 1;
+    const dets = item.result.detections;
+    if (dets.length === 0) {
+      cleanIndices.push(imgNum);
+      return;
+    }
+    damagedIndices.push(imgNum);
+    if (dets.some((d) => d.damage_code === 'D40')) potholeIndices.push(imgNum);
+    if (dets.some((d) => d.severity === 'High')) highSevIndices.push(imgNum);
+    if (dets.some((d) => d.damage_code !== 'D40')) crackIndices.push(imgNum);
+  });
+
+  const formatList = (nums: number[]) =>
+    nums.length > 0 ? nums.map((n) => `#${n}`).join(', ') : 'None';
+
+  const overviewText =
+    `Section "${section.name}" analyzed ${summary.analyzedCount} of ${summary.imageCount} road image${
+      summary.imageCount === 1 ? '' : 's'
+    } using ${modelName}. ` +
+    `${damagedIndices.length} image${damagedIndices.length === 1 ? '' : 's'} showed road defects (${summary.totalDefects} total detection${
+      summary.totalDefects === 1 ? '' : 's'
+    }), and ${cleanIndices.length} image${cleanIndices.length === 1 ? '' : 's'} appeared clean.`;
+
+  const findings: string[] = [
+    `Potholes (D40): ${summary.potholeCount} detected across ${potholeIndices.length} image${
+      potholeIndices.length === 1 ? '' : 's'
+    } (${formatList(potholeIndices)}).`,
+    `Surface Cracks (D00/D10/D20): ${
+      summary.classCounts.D00 + summary.classCounts.D10 + summary.classCounts.D20
+    } detected (${summary.classCounts.D00} Longitudinal, ${summary.classCounts.D10} Transverse, ${summary.classCounts.D20} Alligator) in ${formatList(
+      crackIndices
+    )}.`,
+    `Severity Breakdown: ${summary.highCount} High, ${summary.mediumCount} Medium, ${summary.lowCount} Low${
+      highSevIndices.length > 0 ? ` — High severity in ${formatList(highSevIndices)}` : ''
+    }.`,
+    `Clean Road Surfaces: ${cleanIndices.length} image${
+      cleanIndices.length === 1 ? '' : 's'
+    } (${formatList(cleanIndices)}).`,
+  ];
+
+  let conditionLabel: string;
+  let conditionTone: WrittenSectionSummary['conditionTone'];
+  let recommendation: string;
+
+  if (summary.highCount > 0 || summary.potholeCount >= 3) {
+    conditionLabel = 'Critical Attention Needed';
+    conditionTone = 'critical';
+    recommendation = `Immediate hot-mix patching and safety barricading recommended for ${
+      highSevIndices.length > 0
+        ? `High-severity spots (${formatList(highSevIndices)})`
+        : `pothole zones (${formatList(potholeIndices)})`
+    }.`;
+  } else if (summary.potholeCount > 0 || summary.mediumCount > 0) {
+    conditionLabel = 'Moderate Maintenance Required';
+    conditionTone = 'moderate';
+    recommendation = `Schedule repair crew inspection for detected potholes and medium-severity cracks (${formatList(
+      damagedIndices
+    )}).`;
+  } else if (summary.totalDefects > 0) {
+    conditionLabel = 'Minor Surface Wear';
+    conditionTone = 'minor';
+    recommendation = `Log hairline/low-severity cracks (${formatList(
+      damagedIndices
+    )}) for preventive crack sealing during routine maintenance.`;
+  } else {
+    conditionLabel = 'Good / Clean Condition';
+    conditionTone = 'clean';
+    recommendation =
+      'No road surface defects detected above the active confidence threshold in this section.';
+  }
+
+  const shareText = [
+    `CivicRoad — ${section.name} (${conditionLabel})`,
+    overviewText,
+    ...findings.map((f) => `• ${f}`),
+    `Recommendation: ${recommendation}`,
+  ].join('\n');
+
+  return {
+    conditionLabel,
+    conditionTone,
+    overviewText,
+    findings,
+    recommendation,
+    shareText,
+  };
+}

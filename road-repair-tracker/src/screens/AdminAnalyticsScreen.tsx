@@ -6,6 +6,7 @@ import {
   LayoutChangeEvent,
   Modal,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -22,6 +23,7 @@ import {
   AnalysisSection,
   analyzeRoadImage,
   autoConnectModelEngine,
+  buildWrittenSectionSummary,
   cacheImageBase64,
   checkServerHealth,
   DAMAGE_CLASS_MAP,
@@ -487,6 +489,11 @@ export function AdminAnalyticsScreen() {
 
   const activeSummary = useMemo(
     () => (activeSection ? summarizeSection(activeSection) : null),
+    [activeSection]
+  );
+
+  const writtenSummary = useMemo(
+    () => (activeSection ? buildWrittenSectionSummary(activeSection) : null),
     [activeSection]
   );
 
@@ -1500,12 +1507,18 @@ export function AdminAnalyticsScreen() {
                   const dets = item.result?.detections || [];
                   const potholes = dets.filter((d) => d.damage_code === 'D40').length;
                   const hasHigh = dets.some((d) => d.severity === 'High');
+                  const hasMedium = dets.some((d) => d.severity === 'Medium');
 
-                  const aspect =
-                    item.naturalSize && item.naturalSize.width && item.naturalSize.height
-                      ? Math.min(2.2, Math.max(0.65, item.naturalSize.width / item.naturalSize.height))
-                      : 4 / 3;
+                  const imgW = item.result?.image_size?.width || item.naturalSize?.width || 640;
+                  const imgH = item.result?.image_size?.height || item.naturalSize?.height || 480;
+                  const aspect = Math.min(2.2, Math.max(0.65, imgW / imgH));
                   const computedHeight = previewWidth > 0 ? previewWidth / aspect : 220;
+                  const boxScale =
+                    previewWidth > 0 ? Math.min(previewWidth / imgW, computedHeight / imgH) : 1;
+                  const offsetX = previewWidth > 0 ? (previewWidth - imgW * boxScale) / 2 : 0;
+                  const offsetY = previewWidth > 0 ? (computedHeight - imgH * boxScale) / 2 : 0;
+
+                  const showAnnotatedImage = Boolean(item.result) || isExpanded;
 
                   return (
                     <View
@@ -1531,27 +1544,36 @@ export function AdminAnalyticsScreen() {
                           </Text>
                           {item.result ? (
                             <View style={styles.itemBadgesRow}>
-                              <Text
-                                style={[
-                                  styles.itemStatusText,
-                                  {
-                                    color:
-                                      dets.length > 0
-                                        ? hasHigh
-                                          ? '#dc2626'
-                                          : '#d97706'
-                                        : '#16a34a',
-                                  },
-                                ]}
-                                numberOfLines={1}
-                              >
-                                {dets.length === 0
-                                  ? 'Clean (0 defects)'
-                                  : `${potholes} Pothole${potholes === 1 ? '' : 's'} • ${dets.length} Defect${dets.length === 1 ? '' : 's'}`}
-                              </Text>
+                              {potholes > 0 ? (
+                                <View style={[styles.tagPill, { backgroundColor: '#FFBE0028' }]}>
+                                  <Text style={[styles.tagPillText, { color: '#b45309' }]}>
+                                    POTHOLE ({potholes})
+                                  </Text>
+                                </View>
+                              ) : null}
+                              {hasHigh ? (
+                                <View style={[styles.tagPill, { backgroundColor: '#dc262622' }]}>
+                                  <Text style={[styles.tagPillText, { color: '#dc2626' }]}>
+                                    HIGH SEV
+                                  </Text>
+                                </View>
+                              ) : null}
+                              {dets.length === 0 ? (
+                                <View style={[styles.tagPill, { backgroundColor: '#16a34a20' }]}>
+                                  <Text style={[styles.tagPillText, { color: '#16a34a' }]}>
+                                    CLEAN
+                                  </Text>
+                                </View>
+                              ) : potholes === 0 ? (
+                                <View style={[styles.tagPill, { backgroundColor: '#ef444420' }]}>
+                                  <Text style={[styles.tagPillText, { color: '#dc2626' }]}>
+                                    {hasMedium ? 'CRACK • MED' : 'CRACK • LOW'}
+                                  </Text>
+                                </View>
+                              ) : null}
                               {item.result.inference_ms ? (
                                 <Text style={[styles.itemLatency, { color: textSecondary }]} numberOfLines={1}>
-                                  • {item.result.inference_ms}ms
+                                  {item.result.inference_ms}ms
                                 </Text>
                               ) : null}
                             </View>
@@ -1581,7 +1603,7 @@ export function AdminAnalyticsScreen() {
                         />
                       </TouchableOpacity>
 
-                      {isExpanded ? (
+                      {showAnnotatedImage ? (
                         <View style={[styles.expandedBody, { borderTopColor: cardBorder }]}>
                           <View
                             onLayout={handlePreviewLayout}
@@ -1599,38 +1621,51 @@ export function AdminAnalyticsScreen() {
                               style={styles.previewImage}
                               resizeMode="contain"
                             />
-                            {item.result &&
-                              previewWidth > 0 &&
-                              item.naturalSize &&
-                              dets.map((det, dIdx) => {
-                                const scaleX = previewWidth / item.naturalSize!.width;
-                                const scaleY = computedHeight / item.naturalSize!.height;
-                                const [x1, y1, x2, y2] = det.bbox_xyxy;
-                                const left = Math.max(0, x1 * scaleX);
-                                const top = Math.max(0, y1 * scaleY);
-                                const width = Math.max(12, (x2 - x1) * scaleX);
-                                const height = Math.max(12, (y2 - y1) * scaleY);
-                                const color =
-                                  DAMAGE_CLASS_MAP[det.damage_code]?.color || '#FF5050';
-                                return (
-                                  <View
-                                    key={`${det.damage_code}-${dIdx}`}
-                                    style={[
-                                      styles.bboxOverlay,
-                                      { left, top, width, height, borderColor: color },
-                                    ]}
-                                  >
-                                    <View style={[styles.bboxTag, { backgroundColor: color }]}>
-                                      <Text style={styles.bboxTagText} numberOfLines={1}>
-                                        {det.damage_code} {Math.round(det.confidence * 100)}%
-                                      </Text>
+                            {item.result && previewWidth > 0
+                              ? dets.map((det, dIdx) => {
+                                  const [x1, y1, x2, y2] = det.bbox_xyxy;
+                                  const left = Math.max(0, offsetX + x1 * boxScale);
+                                  const top = Math.max(0, offsetY + y1 * boxScale);
+                                  const width = Math.max(14, (x2 - x1) * boxScale);
+                                  const height = Math.max(14, (y2 - y1) * boxScale);
+                                  const color =
+                                    DAMAGE_CLASS_MAP[det.damage_code]?.color || '#FF5050';
+                                  const shortType =
+                                    det.damage_code === 'D40'
+                                      ? 'Pothole'
+                                      : det.damage_code === 'D20'
+                                      ? 'Alligator'
+                                      : det.damage_code === 'D10'
+                                      ? 'Transverse'
+                                      : 'Crack';
+                                  return (
+                                    <View
+                                      key={`${det.damage_code}-${dIdx}`}
+                                      style={[
+                                        styles.bboxOverlay,
+                                        { left, top, width, height, borderColor: color },
+                                      ]}
+                                    >
+                                      <View style={[styles.bboxTag, { backgroundColor: color }]}>
+                                        <Text style={styles.bboxTagText} numberOfLines={1}>
+                                          {shortType} {Math.round(det.confidence * 100)}%
+                                          {det.severity === 'High' ? ' • HIGH' : ''}
+                                        </Text>
+                                      </View>
                                     </View>
-                                  </View>
-                                );
-                              })}
+                                  );
+                                })
+                              : null}
+
+                            {item.result && dets.length === 0 ? (
+                              <View style={styles.cleanOverlayBadge}>
+                                <MaterialIcons name="check-circle" size={14} color="#ffffff" />
+                                <Text style={styles.cleanOverlayText}>CLEAN ROAD</Text>
+                              </View>
+                            ) : null}
                           </View>
 
-                          {dets.length > 0 ? (
+                          {isExpanded && dets.length > 0 ? (
                             <View style={styles.detectionList}>
                               {dets.map((det, dIdx) => {
                                 const spec = DAMAGE_CLASS_MAP[det.damage_code];
@@ -1693,7 +1728,7 @@ export function AdminAnalyticsScreen() {
                                 );
                               })}
                             </View>
-                          ) : (
+                          ) : !item.result ? (
                             <TouchableOpacity
                               style={[
                                 styles.singleRunBtn,
@@ -1707,11 +1742,9 @@ export function AdminAnalyticsScreen() {
                                 size={18}
                                 color={theme.colors.primary}
                               />
-                              <Text style={styles.singleRunText}>
-                                {item.result ? 'Re-run Model on Image' : 'Analyze This Image'}
-                              </Text>
+                              <Text style={styles.singleRunText}>Analyze This Image</Text>
                             </TouchableOpacity>
-                          )}
+                          ) : null}
                         </View>
                       ) : null}
                     </View>
@@ -1720,6 +1753,91 @@ export function AdminAnalyticsScreen() {
               </View>
             )}
           </View>
+
+          {/* Written Section-Wise Analysis Summary Below Section Outputs */}
+          {writtenSummary ? (
+            <View style={[styles.card, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+              <View style={styles.cardHeader}>
+                <View style={styles.cardHeaderLeft}>
+                  <MaterialIcons name="description" size={20} color={theme.colors.primary} />
+                  <Text style={[styles.cardTitle, { color: textPrimary }]} numberOfLines={1}>
+                    Written Section Summary
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.conditionBadge,
+                    {
+                      backgroundColor:
+                        writtenSummary.conditionTone === 'critical'
+                          ? '#dc262620'
+                          : writtenSummary.conditionTone === 'moderate'
+                          ? '#d9770620'
+                          : writtenSummary.conditionTone === 'minor'
+                          ? '#2563eb20'
+                          : '#16a34a20',
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.conditionBadgeText,
+                      {
+                        color:
+                          writtenSummary.conditionTone === 'critical'
+                            ? '#dc2626'
+                            : writtenSummary.conditionTone === 'moderate'
+                            ? '#d97706'
+                            : writtenSummary.conditionTone === 'minor'
+                            ? '#2563eb'
+                            : '#16a34a',
+                      },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {writtenSummary.conditionLabel}
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={[styles.writtenOverview, { color: textPrimary }]}>
+                {writtenSummary.overviewText}
+              </Text>
+
+              <View style={[styles.findingsBox, { backgroundColor: surfaceMuted, borderColor: cardBorder }]}>
+                {writtenSummary.findings.map((line, fIdx) => (
+                  <View key={fIdx} style={styles.findingRow}>
+                    <View style={styles.findingBullet} />
+                    <Text style={[styles.findingText, { color: textPrimary }]}>{line}</Text>
+                  </View>
+                ))}
+              </View>
+
+              <View style={[styles.recommendBox, { backgroundColor: theme.colors.primary + '12', borderColor: theme.colors.primary + '35' }]}>
+                <MaterialIcons name="engineering" size={18} color={theme.colors.primary} />
+                <Text style={[styles.recommendText, { color: textPrimary }]}>
+                  <Text style={{ fontWeight: '700' }}>Recommended Action: </Text>
+                  {writtenSummary.recommendation}
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                style={[styles.shareSummaryBtn, { backgroundColor: surfaceMuted, borderColor: cardBorder }]}
+                onPress={() => {
+                  Share.share({
+                    title: `${activeSection.name} Summary`,
+                    message: writtenSummary.shareText,
+                  }).catch(() => {});
+                }}
+                activeOpacity={0.85}
+              >
+                <MaterialIcons name="share" size={18} color={theme.colors.primary} />
+                <Text style={[styles.shareSummaryText, { color: theme.colors.primary }]}>
+                  Share Written Section Report
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
 
           <View style={{ height: 96 }} />
         </ScrollView>
@@ -2743,5 +2861,101 @@ const styles = StyleSheet.create({
     fontFamily: theme.typography.fontFamily,
     fontSize: 11,
     marginTop: 2,
+  },
+  tagPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  tagPillText: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  cleanOverlayBadge: {
+    position: 'absolute',
+    bottom: 10,
+    right: 10,
+    backgroundColor: '#16a34a',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+  },
+  cleanOverlayText: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#ffffff',
+  },
+  conditionBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+    flexShrink: 0,
+  },
+  conditionBadgeText: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  writtenOverview: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  findingsBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    gap: 8,
+  },
+  findingRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  findingBullet: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: theme.colors.primary,
+    marginTop: 6,
+  },
+  findingText: {
+    flex: 1,
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  recommendBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  recommendText: {
+    flex: 1,
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  shareSummaryBtn: {
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  shareSummaryText: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

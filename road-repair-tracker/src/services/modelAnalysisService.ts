@@ -1,0 +1,277 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
+import { userSession } from './userSession';
+
+export type ModelKey = 'yolov5m' | 'yolov7' | 'tph_yolov5';
+export type DamageCode = 'D00' | 'D10' | 'D20' | 'D40';
+export type DetectionSeverity = 'High' | 'Medium' | 'Low';
+
+export interface ModelSpec {
+  key: ModelKey;
+  name: string;
+  tag: string;
+  description: string;
+  onnxFile: string;
+  onnxSizeMb: number;
+  ptFile: string;
+  ptSizeMb: number;
+  inputTensor: string;
+  outputTensor: string;
+  metrics: {
+    map50: number;
+    precision: number;
+    recall: number;
+    f1: number;
+  };
+}
+
+export interface DamageClassSpec {
+  id: number;
+  code: DamageCode;
+  label: string;
+  shortLabel: string;
+  color: string;
+}
+
+export interface DetectionBox {
+  damage_code: DamageCode;
+  damage_type: string;
+  confidence: number;
+  severity: DetectionSeverity;
+  bbox_xyxy: [number, number, number, number];
+  gps_lat: number | null;
+  gps_lon: number | null;
+}
+
+export interface AnalysisResult {
+  image: string;
+  model_key?: ModelKey;
+  model_used: string;
+  inference_ms?: number;
+  image_size?: { width: number; height: number };
+  detections: DetectionBox[];
+}
+
+export const RDD_MODELS: ModelSpec[] = [
+  {
+    key: 'yolov5m',
+    name: 'YOLOv5m',
+    tag: 'Recommended',
+    description: 'Best overall mAP@0.5 accuracy and balanced speed',
+    onnxFile: 'frontend_models/yolov5m_rdd2022.onnx',
+    onnxSizeMb: 80.0,
+    ptFile: 'frontend_models/yolov5m_rdd2022.pt',
+    ptSizeMb: 40.3,
+    inputTensor: 'images [1, 3, 640, 640]',
+    outputTensor: 'output0 [1, 25200, 9]',
+    metrics: { map50: 0.1451, precision: 0.223, recall: 0.2301, f1: 0.2265 },
+  },
+  {
+    key: 'yolov7',
+    name: 'YOLOv7',
+    tag: 'CNN Detector',
+    description: 'Alternative high-capacity CNN road defect detector',
+    onnxFile: 'frontend_models/yolov7_rdd2022.onnx',
+    onnxSizeMb: 139.3,
+    ptFile: 'frontend_models/yolov7_rdd2022.pt',
+    ptSizeMb: 71.4,
+    inputTensor: 'images [1, 3, 640, 640]',
+    outputTensor: 'output [1, 25200, 9]',
+    metrics: { map50: 0.0753, precision: 0.3683, recall: 0.1178, f1: 0.1785 },
+  },
+  {
+    key: 'tph_yolov5',
+    name: 'TPH-YOLOv5',
+    tag: '4-Scale P2–P5',
+    description: 'Transformer Prediction Head for tiny cracks & drone photos',
+    onnxFile: 'frontend_models/tph_yolov5_rdd2022.onnx',
+    onnxSizeMb: 82.2,
+    ptFile: 'frontend_models/tph_yolov5_rdd2022.pt',
+    ptSizeMb: 41.5,
+    inputTensor: 'images [1, 3, 640, 640]',
+    outputTensor: 'output0 [1, 102000, 9]',
+    metrics: { map50: 0.016, precision: 0.5179, recall: 0.0836, f1: 0.144 },
+  },
+];
+
+export const DAMAGE_CLASSES: DamageClassSpec[] = [
+  { id: 0, code: 'D00', label: 'D00 Longitudinal Crack', shortLabel: 'Longitudinal', color: '#FF5050' },
+  { id: 1, code: 'D10', label: 'D10 Transverse Crack', shortLabel: 'Transverse', color: '#50C850' },
+  { id: 2, code: 'D20', label: 'D20 Alligator Crack', shortLabel: 'Alligator', color: '#5082FF' },
+  { id: 3, code: 'D40', label: 'D40 Pothole', shortLabel: 'Pothole', color: '#FFBE00' },
+];
+
+export const DAMAGE_CLASS_MAP: Record<DamageCode, DamageClassSpec> = {
+  D00: DAMAGE_CLASSES[0],
+  D10: DAMAGE_CLASSES[1],
+  D20: DAMAGE_CLASSES[2],
+  D40: DAMAGE_CLASSES[3],
+};
+
+const SERVER_URL_KEY = '@civicroad_model_server_url';
+const DEFAULT_SERVER_URL =
+  process.env.EXPO_PUBLIC_MODEL_API_URL || 'http://192.168.1.12:8000';
+
+export function normalizeServerUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '');
+}
+
+export async function getSavedServerUrl(): Promise<string> {
+  try {
+    const saved = await AsyncStorage.getItem(SERVER_URL_KEY);
+    return saved ? normalizeServerUrl(saved) : DEFAULT_SERVER_URL;
+  } catch {
+    return DEFAULT_SERVER_URL;
+  }
+}
+
+export async function saveServerUrl(url: string): Promise<string> {
+  const normalized = normalizeServerUrl(url);
+  await AsyncStorage.setItem(SERVER_URL_KEY, normalized).catch(() => {});
+  return normalized;
+}
+
+export async function checkServerHealth(
+  serverUrl: string
+): Promise<{ online: boolean; models: string[]; message: string }> {
+  const base = normalizeServerUrl(serverUrl);
+  if (!base) {
+    return { online: false, models: [], message: 'Enter an inference server URL.' };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const headers = await userSession.getAuthHeaders();
+    const res = await fetch(`${base}/health`, {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      return { online: false, models: [], message: `Server returned HTTP ${res.status}` };
+    }
+    const data = await res.json();
+    const models = Array.isArray(data.models) ? (data.models as string[]) : [];
+    return {
+      online: true,
+      models,
+      message: `Connected (${models.length} ONNX models ready)`,
+    };
+  } catch (err: any) {
+    const isAbort = err?.name === 'AbortError';
+    return {
+      online: false,
+      models: [],
+      message: isAbort
+        ? 'Connection timed out. Ensure inference_server.py is running on this network.'
+        : 'Server unreachable. Run `python inference_server.py` and verify the URL.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface AnalyzeParams {
+  serverUrl: string;
+  imageUri: string;
+  modelName: ModelKey;
+  confThres: number;
+  iouThres: number;
+  maxDet: number;
+  enabledClasses: DamageCode[];
+}
+
+export async function analyzeRoadImage(params: AnalyzeParams): Promise<AnalysisResult> {
+  const base = normalizeServerUrl(params.serverUrl);
+  if (!base) {
+    throw new Error('Please configure the ONNX inference server URL first.');
+  }
+
+  const authHeaders = await userSession.getAuthHeaders();
+  const rawName = params.imageUri.split('/').pop()?.split('?')[0] || 'road_sample.jpg';
+  const filename = /\.(jpe?g|png)$/i.test(rawName) ? rawName : `${rawName}.jpg`;
+  const mimeType = filename.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
+  const isRemoteUrl = /^https?:\/\//i.test(params.imageUri);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+
+  try {
+    let response: Response;
+    if (isRemoteUrl) {
+      response = await fetch(`${base}/predict`, {
+        method: 'POST',
+        headers: {
+          ...authHeaders,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          image_url: params.imageUri,
+          filename,
+          model_name: params.modelName,
+          conf_thres: params.confThres.toFixed(2),
+          iou_thres: params.iouThres.toFixed(2),
+          max_det: String(params.maxDet),
+        }),
+        signal: controller.signal,
+      });
+    } else {
+      const formData = new FormData();
+      if (Platform.OS === 'web') {
+        const blobRes = await fetch(params.imageUri);
+        const blob = await blobRes.blob();
+        formData.append('file', blob, filename);
+      } else {
+        formData.append('file', {
+          uri: params.imageUri,
+          name: filename,
+          type: mimeType,
+        } as any);
+      }
+
+      formData.append('model_name', params.modelName);
+      formData.append('conf_thres', params.confThres.toFixed(2));
+      formData.append('iou_thres', params.iouThres.toFixed(2));
+      formData.append('max_det', String(params.maxDet));
+
+      response = await fetch(`${base}/predict`, {
+        method: 'POST',
+        headers: {
+          ...authHeaders,
+        },
+        body: formData,
+        signal: controller.signal,
+      });
+    }
+
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new Error(payload?.error || `Inference failed (HTTP ${response.status})`);
+    }
+
+    const enabledSet = new Set<DamageCode>(params.enabledClasses);
+    const rawDetections: DetectionBox[] = Array.isArray(payload?.detections)
+      ? payload.detections
+      : [];
+    const filtered = rawDetections
+      .filter((d) => enabledSet.has(d.damage_code))
+      .slice(0, params.maxDet);
+
+    return {
+      image: payload?.image || filename,
+      model_key: payload?.model_key || params.modelName,
+      model_used: payload?.model_used || params.modelName,
+      inference_ms: payload?.inference_ms,
+      image_size: payload?.image_size,
+      detections: filtered,
+    };
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Model inference timed out. Check that inference_server.py is reachable.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}

@@ -52,6 +52,37 @@ export interface AnalysisResult {
   detections: DetectionBox[];
 }
 
+export interface SectionImageItem {
+  id: string;
+  uri: string;
+  filename: string;
+  naturalSize?: { width: number; height: number };
+  result?: AnalysisResult;
+  error?: string;
+  analyzedAt?: string;
+}
+
+export interface AnalysisSection {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  modelKey: ModelKey;
+  items: SectionImageItem[];
+}
+
+export interface SectionSummary {
+  imageCount: number;
+  analyzedCount: number;
+  pendingCount: number;
+  totalDefects: number;
+  potholeCount: number;
+  highCount: number;
+  mediumCount: number;
+  lowCount: number;
+  classCounts: Record<DamageCode, number>;
+}
+
 export const RDD_MODELS: ModelSpec[] = [
   {
     key: 'yolov5m',
@@ -109,6 +140,7 @@ export const DAMAGE_CLASS_MAP: Record<DamageCode, DamageClassSpec> = {
 };
 
 const SERVER_URL_KEY = '@civicroad_model_server_url';
+const SECTIONS_STORAGE_KEY = '@civicroad_analysis_sections';
 const DEFAULT_SERVER_URL =
   process.env.EXPO_PUBLIC_MODEL_API_URL || 'http://192.168.1.12:8000';
 
@@ -274,4 +306,69 @@ export async function analyzeRoadImage(params: AnalyzeParams): Promise<AnalysisR
   } finally {
     clearTimeout(timer);
   }
+}
+
+export function getNextDefaultSectionName(sections: AnalysisSection[]): string {
+  const existing = new Set(sections.map((s) => s.name.trim().toLowerCase()));
+  let idx = 1;
+  while (existing.has(`road analysis ${idx}`)) {
+    idx += 1;
+  }
+  return `Road Analysis ${idx}`;
+}
+
+export async function loadAnalysisSections(): Promise<AnalysisSection[]> {
+  try {
+    const raw = await AsyncStorage.getItem(SECTIONS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as AnalysisSection[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveAnalysisSections(sections: AnalysisSection[]): Promise<void> {
+  await AsyncStorage.setItem(SECTIONS_STORAGE_KEY, JSON.stringify(sections)).catch(() => {});
+}
+
+export function summarizeSection(section: AnalysisSection): SectionSummary {
+  const classCounts: Record<DamageCode, number> = {
+    D00: 0,
+    D10: 0,
+    D20: 0,
+    D40: 0,
+  };
+  let analyzedCount = 0;
+  let totalDefects = 0;
+  let highCount = 0;
+  let mediumCount = 0;
+  let lowCount = 0;
+
+  for (const item of section.items) {
+    if (item.result) {
+      analyzedCount += 1;
+      for (const det of item.result.detections) {
+        totalDefects += 1;
+        if (det.damage_code in classCounts) {
+          classCounts[det.damage_code] += 1;
+        }
+        if (det.severity === 'High') highCount += 1;
+        else if (det.severity === 'Medium') mediumCount += 1;
+        else lowCount += 1;
+      }
+    }
+  }
+
+  return {
+    imageCount: section.items.length,
+    analyzedCount,
+    pendingCount: Math.max(0, section.items.length - analyzedCount),
+    totalDefects,
+    potholeCount: classCounts.D40,
+    highCount,
+    mediumCount,
+    lowCount,
+    classCounts,
+  };
 }

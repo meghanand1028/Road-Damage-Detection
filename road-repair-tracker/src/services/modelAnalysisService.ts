@@ -44,12 +44,19 @@ export interface DetectionBox {
   gps_lon: number | null;
 }
 
+export interface PeakSignal {
+  damage_code: DamageCode;
+  damage_type: string;
+  confidence: number;
+}
+
 export interface AnalysisResult {
   image: string;
   model_key?: ModelKey;
   model_used: string;
   inference_ms?: number;
   image_size?: { width: number; height: number };
+  peak_signal?: PeakSignal | null;
   detections: DetectionBox[];
 }
 
@@ -406,6 +413,7 @@ export async function analyzeRoadImage(params: AnalyzeParams): Promise<AnalysisR
       model_used: payload?.model_used || params.modelName,
       inference_ms: payload?.inference_ms,
       image_size: payload?.image_size,
+      peak_signal: payload?.peak_signal || null,
       detections: filtered,
     };
   } catch (err: any) {

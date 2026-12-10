@@ -54,9 +54,9 @@ export function AdminAnalyticsScreen() {
   const [selectedRange, setSelectedRange] = useState<TimeRange>('all');
   const [complaints, setComplaints] = useState<Complaint[]>(complaintsStore.getComplaints());
 
-  // Model & inference config
+  // Model & inference config (0.15 default calibrated for 5-epoch starter weights)
   const [selectedModel, setSelectedModel] = useState<ModelKey>('yolov5m');
-  const [confThres, setConfThres] = useState<number>(0.25);
+  const [confThres, setConfThres] = useState<number>(0.15);
   const [iouThres, setIouThres] = useState<number>(0.5);
   const [maxDet, setMaxDet] = useState<number>(100);
   const [enabledClasses, setEnabledClasses] = useState<DamageCode[]>([
@@ -1228,13 +1228,13 @@ export function AdminAnalyticsScreen() {
                         Confidence Threshold
                       </Text>
                       <Text style={[styles.controlSub, { color: textSecondary }]} numberOfLines={1}>
-                        0.10 – 0.90 (default 0.25)
+                        0.05 – 0.90 (0.15 for starter weights)
                       </Text>
                     </View>
                     <View style={styles.stepper}>
                       <TouchableOpacity
                         style={[styles.stepBtn, { backgroundColor: cardBg, borderColor: cardBorder }]}
-                        onPress={() => stepValue(setConfThres, -0.05, 0.1, 0.9)}
+                        onPress={() => stepValue(setConfThres, -0.05, 0.05, 0.9)}
                       >
                         <MaterialIcons name="remove" size={16} color={textPrimary} />
                       </TouchableOpacity>
@@ -1243,11 +1243,35 @@ export function AdminAnalyticsScreen() {
                       </Text>
                       <TouchableOpacity
                         style={[styles.stepBtn, { backgroundColor: cardBg, borderColor: cardBorder }]}
-                        onPress={() => stepValue(setConfThres, 0.05, 0.1, 0.9)}
+                        onPress={() => stepValue(setConfThres, 0.05, 0.05, 0.9)}
                       >
                         <MaterialIcons name="add" size={16} color={textPrimary} />
                       </TouchableOpacity>
                     </View>
+                  </View>
+
+                  <View style={styles.presetRow}>
+                    {[0.1, 0.15, 0.25, 0.45].map((preset) => (
+                      <TouchableOpacity
+                        key={preset}
+                        style={[
+                          styles.presetPill,
+                          { backgroundColor: surfaceMuted, borderColor: cardBorder },
+                          Math.abs(confThres - preset) < 0.005 && styles.presetPillActive,
+                        ]}
+                        onPress={() => setConfThres(preset)}
+                      >
+                        <Text
+                          style={[
+                            styles.presetPillText,
+                            { color: textSecondary },
+                            Math.abs(confThres - preset) < 0.005 && styles.presetPillTextActive,
+                          ]}
+                        >
+                          {preset.toFixed(2)}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
                   </View>
 
                   <View
@@ -1664,6 +1688,19 @@ export function AdminAnalyticsScreen() {
                               </View>
                             ) : null}
                           </View>
+
+                          {item.result &&
+                          dets.length === 0 &&
+                          item.result.peak_signal &&
+                          item.result.peak_signal.confidence >= 0.05 ? (
+                            <View style={[styles.subThresholdBanner, { backgroundColor: '#f59e0b18', borderColor: '#f59e0b50' }]}>
+                              <MaterialIcons name="info-outline" size={15} color="#b45309" />
+                              <Text style={[styles.subThresholdText, { color: isDark ? '#fbbf24' : '#92400e' }]}>
+                                Sub-threshold signal: {item.result.peak_signal.damage_code} (
+                                {(item.result.peak_signal.confidence * 100).toFixed(1)}%) — lower Confidence in Config to detect faint damage.
+                              </Text>
+                            </View>
+                          ) : null}
 
                           {isExpanded && dets.length > 0 ? (
                             <View style={styles.detectionList}>
@@ -2957,5 +2994,44 @@ const styles = StyleSheet.create({
     fontFamily: theme.typography.fontFamily,
     fontSize: 13,
     fontWeight: '700',
+  },
+  presetRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  presetPill: {
+    flex: 1,
+    height: 32,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  presetPillActive: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
+  },
+  presetPillText: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  presetPillTextActive: {
+    color: '#ffffff',
+  },
+  subThresholdBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  subThresholdText: {
+    flex: 1,
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 11,
+    lineHeight: 16,
+    fontWeight: '600',
   },
 });

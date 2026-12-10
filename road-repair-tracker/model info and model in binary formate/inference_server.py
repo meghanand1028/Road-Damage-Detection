@@ -193,7 +193,7 @@ def decode_predictions(
 ) -> List[Dict[str, Any]]:
     preds = raw_output[0] if raw_output.ndim == 3 else raw_output
     if preds.size == 0:
-        return []
+        return [], None
 
     obj_conf = preds[:, 4:5]
     class_probs = preds[:, 5:9]
@@ -201,9 +201,18 @@ def decode_predictions(
     class_ids = np.argmax(class_scores, axis=1)
     confidences = class_scores[np.arange(len(preds)), class_ids]
 
+    best_row = int(np.argmax(confidences))
+    best_cls = int(class_ids[best_row])
+    best_code, best_label = CLASS_NAMES[best_cls]
+    peak_signal = {
+        "damage_code": best_code,
+        "damage_type": best_label,
+        "confidence": round(float(confidences[best_row]), 4),
+    }
+
     mask = confidences >= conf_thres
     if not np.any(mask):
-        return []
+        return [], peak_signal
 
     filtered_preds = preds[mask]
     filtered_cls = class_ids[mask]
@@ -258,7 +267,7 @@ def decode_predictions(
             }
         )
 
-    return detections
+    return detections, peak_signal
 
 
 def parse_multipart(content_type: str, body: bytes) -> Tuple[Dict[str, str], Optional[bytes], str]:
@@ -366,7 +375,7 @@ class InferenceHandler(BaseHTTPRequestHandler):
             iou_thres = float(fields.get("iou_thres", "0.50"))
             max_det = int(fields.get("max_det", "100"))
 
-            conf_thres = max(0.05, min(0.95, conf_thres))
+            conf_thres = max(0.01, min(0.95, conf_thres))
             iou_thres = max(0.10, min(0.90, iou_thres))
             max_det = max(1, min(300, max_det))
 
@@ -379,7 +388,7 @@ class InferenceHandler(BaseHTTPRequestHandler):
             session = get_session(model_key)
             output_name = MODEL_SPECS[model_key]["output_name"]
             outputs = session.run([output_name], {"images": input_tensor})
-            detections = decode_predictions(
+            detections, peak_signal = decode_predictions(
                 outputs[0],
                 conf_thres=conf_thres,
                 iou_thres=iou_thres,
@@ -402,6 +411,7 @@ class InferenceHandler(BaseHTTPRequestHandler):
                     "model_used": MODEL_SPECS[model_key]["name"],
                     "inference_ms": inference_ms,
                     "image_size": {"width": orig_w, "height": orig_h},
+                    "peak_signal": peak_signal,
                     "detections": detections,
                 },
             )

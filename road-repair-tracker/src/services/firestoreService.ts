@@ -18,17 +18,21 @@ import {
   serverTimestamp,
   Timestamp,
   setDoc,
+  where,
   QuerySnapshot,
   DocumentData,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { Complaint } from './complaintsStore';
 import { ContractorProfile, EmailThread, ContractorMessage } from './contractorEmailStore';
+import type { AnalysisSection, DetectionBox, ModelKey } from './modelAnalysisService';
 
 // ─── Collection References ───────────────────────────────────────────────────
 const COMPLAINTS_COL = 'complaints';
 const CONTRACTORS_COL = 'contractors';
 const THREADS_COL = 'emailThreads';
+const ANALYSIS_SECTIONS_COL = 'analysisSections';
+const ANALYSIS_IMAGES_COL = 'analysisImages';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -164,6 +168,28 @@ export async function fetchContractors(): Promise<ContractorProfile[]> {
   return snapshot.docs.map((d) => ({ ...d.data(), id: d.id } as ContractorProfile));
 }
 
+/**
+ * Add or update a contractor profile in Firestore.
+ */
+export async function saveContractorToFirestore(contractor: ContractorProfile): Promise<void> {
+  await setDoc(doc(db, CONTRACTORS_COL, contractor.id), {
+    ...contractor,
+    _updatedAt: serverTimestamp(),
+  });
+}
+
+/**
+ * Subscribe to real-time contractor list updates.
+ */
+export function subscribeToContractors(
+  callback: (contractors: ContractorProfile[]) => void
+): () => void {
+  return onSnapshot(collection(db, CONTRACTORS_COL), (snapshot: QuerySnapshot<DocumentData>) => {
+    const list = snapshot.docs.map((d) => ({ ...d.data(), id: d.id } as ContractorProfile));
+    callback(list);
+  });
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // EMAIL THREADS
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -240,4 +266,134 @@ export async function fetchThreads(): Promise<EmailThread[]> {
     const data = normalizeTimestamp(d.data());
     return { ...data, threadId: d.id } as EmailThread;
   });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// AI ROAD ANALYSIS SECTIONS & UPLOADED IMAGES
+// ═══════════════════════════════════════════════════════════════════════════════
+
+export interface StoredAnalysisImageRecord {
+  id: string;
+  sectionId: string;
+  filename: string;
+  naturalSize?: { width: number; height: number };
+  imageDataUrl?: string;
+  detections?: DetectionBox[];
+  modelUsed?: string;
+  inferenceMs?: number;
+  uploadedByUid?: string;
+  uploadedByEmail?: string;
+  analyzedAt?: string;
+  updatedAt: string;
+}
+
+function stripUndefinedDeep<T>(val: T): T {
+  if (Array.isArray(val)) {
+    return val.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (val && typeof val === 'object' && !(val instanceof Date) && !(val instanceof Timestamp)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return val;
+}
+
+/**
+ * Persist a lightweight AnalysisSection doc to Firestore (large inline base64 strings
+ * are kept in `analysisImages` so sections never exceed Firestore's 1 MB document limit).
+ */
+export async function saveAnalysisSectionToFirestore(
+  section: AnalysisSection & { createdByUid?: string; createdByName?: string }
+): Promise<void> {
+  const sanitizedItems = section.items.map((it) => {
+    const isLargeDataUri = typeof it.uri === 'string' && it.uri.startsWith('data:') && it.uri.length > 20000;
+    return stripUndefinedDeep({
+      ...it,
+      uri: isLargeDataUri ? `firestore:analysisImages/${it.id}` : it.uri,
+      storageImageId: it.id,
+    });
+  });
+
+  const payload = stripUndefinedDeep({
+    id: section.id,
+    name: section.name,
+    createdAt: section.createdAt,
+    updatedAt: section.updatedAt,
+    modelKey: section.modelKey as ModelKey,
+    createdByUid: section.createdByUid,
+    createdByName: section.createdByName,
+    items: sanitizedItems,
+    _updatedAt: serverTimestamp(),
+  });
+
+  await setDoc(doc(db, ANALYSIS_SECTIONS_COL, section.id), payload, { merge: true });
+}
+
+export async function fetchAnalysisSectionsFromFirestore(): Promise<AnalysisSection[]> {
+  const q = query(collection(db, ANALYSIS_SECTIONS_COL), orderBy('updatedAt', 'desc'));
+  const snapshot = await getDocs(q);
+  return snapshot.docs.map((d) => {
+    const data = normalizeTimestamp(d.data());
+    return {
+      id: d.id,
+      name: data.name || 'Road Analysis',
+      createdAt: data.createdAt || new Date().toISOString(),
+      updatedAt: data.updatedAt || new Date().toISOString(),
+      modelKey: (data.modelKey as ModelKey) || 'yolov5m',
+      items: Array.isArray(data.items) ? data.items : [],
+    } as AnalysisSection;
+  });
+}
+
+export function subscribeToAnalysisSections(
+  callback: (sections: AnalysisSection[]) => void
+): () => void {
+  const q = query(collection(db, ANALYSIS_SECTIONS_COL), orderBy('updatedAt', 'desc'));
+  return onSnapshot(q, (snapshot: QuerySnapshot<DocumentData>) => {
+    const list: AnalysisSection[] = snapshot.docs.map((d) => {
+      const data = normalizeTimestamp(d.data());
+      return {
+        id: d.id,
+        name: data.name || 'Road Analysis',
+        createdAt: data.createdAt || new Date().toISOString(),
+        updatedAt: data.updatedAt || new Date().toISOString(),
+        modelKey: (data.modelKey as ModelKey) || 'yolov5m',
+        items: Array.isArray(data.items) ? data.items : [],
+      } as AnalysisSection;
+    });
+    callback(list);
+  });
+}
+
+export async function saveAnalysisImageToFirestore(record: StoredAnalysisImageRecord): Promise<void> {
+  const payload = stripUndefinedDeep({
+    ...record,
+    _updatedAt: serverTimestamp(),
+  });
+  await setDoc(doc(db, ANALYSIS_IMAGES_COL, record.id), payload, { merge: true });
+}
+
+export async function fetchAnalysisImagesForSection(
+  sectionId: string
+): Promise<StoredAnalysisImageRecord[]> {
+  const q = query(collection(db, ANALYSIS_IMAGES_COL), where('sectionId', '==', sectionId));
+  const snapshot = await getDocs(q);
+  return snapshot.docs.map((d) => normalizeTimestamp(d.data()) as StoredAnalysisImageRecord);
+}
+
+export async function deleteAnalysisImageFromFirestore(imageId: string): Promise<void> {
+  await deleteDoc(doc(db, ANALYSIS_IMAGES_COL, imageId));
+}
+
+export async function deleteAnalysisSectionFromFirestore(sectionId: string): Promise<void> {
+  await deleteDoc(doc(db, ANALYSIS_SECTIONS_COL, sectionId));
+  const imgsSnap = await getDocs(
+    query(collection(db, ANALYSIS_IMAGES_COL), where('sectionId', '==', sectionId))
+  );
+  await Promise.all(imgsSnap.docs.map((d) => deleteDoc(d.ref)));
 }

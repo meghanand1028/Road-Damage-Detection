@@ -1,3 +1,5 @@
+import { userSession } from './userSession';
+
 export interface ContractorProfile {
   id: string;
   name: string;
@@ -31,9 +33,9 @@ export interface ContractorMessage {
   constructionUpdate?: {
     statusLabel: string;
     progressPercent: number;
-    materialUsed: string;
-    crewsOnSite: number;
-    completionEta: string;
+    materialUsed?: string;
+    crewsOnSite?: number;
+    completionEta?: string;
   };
 }
 
@@ -254,8 +256,10 @@ class ContractorEmailStore {
     }
   ];
 
+  private contractors: ContractorProfile[] = [...REGISTERED_CONTRACTORS];
   private listeners: Array<() => void> = [];
   private unsubscribeFirestore: (() => void) | null = null;
+  private unsubscribeContractors: (() => void) | null = null;
 
   constructor() {
     this.initFirestore();
@@ -267,12 +271,19 @@ class ContractorEmailStore {
       const {
         seedContractorsIfEmpty,
         seedThreadsIfEmpty,
+        subscribeToContractors,
         subscribeToThreads,
       } = await import('./firestoreService');
       await Promise.all([
         seedContractorsIfEmpty(REGISTERED_CONTRACTORS),
         seedThreadsIfEmpty(this.threads),
       ]);
+      this.unsubscribeContractors = subscribeToContractors((list) => {
+        if (list.length > 0) {
+          this.contractors = list;
+          this.notify();
+        }
+      });
       this.unsubscribeFirestore = subscribeToThreads((firestoreThreads) => {
         if (firestoreThreads.length > 0) {
           this.threads = firestoreThreads;
@@ -293,11 +304,32 @@ class ContractorEmailStore {
   }
 
   getContractors(): ContractorProfile[] {
-    return REGISTERED_CONTRACTORS;
+    return this.contractors;
   }
 
   getContractorById(id: string): ContractorProfile | undefined {
-    return REGISTERED_CONTRACTORS.find(c => c.id === id);
+    return this.contractors.find(c => c.id === id);
+  }
+
+  async addContractor(profile: Omit<ContractorProfile, 'id'> & { id?: string }): Promise<ContractorProfile> {
+    const newContractor: ContractorProfile = {
+      ...profile,
+      id: profile.id || `contractor-${Date.now()}`,
+    };
+    this.contractors = [newContractor, ...this.contractors];
+    this.notify();
+    import('./firestoreService')
+      .then(({ saveContractorToFirestore }) => saveContractorToFirestore(newContractor))
+      .catch((err) => console.warn('[ContractorEmailStore] Failed to save contractor to Firestore.', err));
+    return newContractor;
+  }
+
+  private getAdminIdentity(): { name: string; email: string } {
+    const session = userSession.getSession();
+    return {
+      name: session?.username ? `${session.username} (DPW Admin)` : 'DPW Road Admin',
+      email: session?.email || 'admin.roads@nashikmunicipal.gov.in',
+    };
   }
 
   sendAdminEmail(params: {
@@ -309,6 +341,7 @@ class ContractorEmailStore {
     priority?: 'Emergency' | 'High' | 'Standard';
   }): EmailThread {
     const contractor = this.getContractorById(params.contractorId) || REGISTERED_CONTRACTORS[0];
+    const admin = this.getAdminIdentity();
     const newMsgId = `MSG-${Math.floor(100 + Math.random() * 900)}`;
     const newThreadId = `TH-2026-${Math.floor(100 + Math.random() * 900)}`;
     const now = new Date();
@@ -318,8 +351,8 @@ class ContractorEmailStore {
       id: newMsgId,
       threadId: newThreadId,
       sender: 'admin',
-      senderName: 'DPW Chief Road Engineer (Admin)',
-      senderEmail: 'admin.roads@nashikmunicipal.gov.in',
+      senderName: admin.name,
+      senderEmail: admin.email,
       recipientName: contractor.contactPerson,
       recipientEmail: contractor.email,
       subject: params.subject,
@@ -327,8 +360,8 @@ class ContractorEmailStore {
       timestamp: `Today, ${timeFormatted}`,
       status: 'sent',
       priority: params.priority || 'Standard',
-      complaintId: params.complaintId,
-      roadLocation: params.roadLocation
+      ...(params.complaintId ? { complaintId: params.complaintId } : {}),
+      ...(params.roadLocation ? { roadLocation: params.roadLocation } : {}),
     };
 
     const newThread: EmailThread = {
@@ -338,8 +371,8 @@ class ContractorEmailStore {
       contractorEmail: contractor.email,
       contractorPhone: contractor.phone,
       subject: params.subject,
-      complaintId: params.complaintId,
-      roadLocation: params.roadLocation,
+      ...(params.complaintId ? { complaintId: params.complaintId } : {}),
+      ...(params.roadLocation ? { roadLocation: params.roadLocation } : {}),
       priority: params.priority || 'Standard',
       lastUpdated: timeFormatted,
       status: 'awaiting_reply',
@@ -355,6 +388,49 @@ class ContractorEmailStore {
     return newThread;
   }
 
+  sendAdminFollowUp(params: {
+    threadId: string;
+    body: string;
+  }): ContractorMessage | null {
+    const thread = this.threads.find(t => t.threadId === params.threadId);
+    if (!thread) return null;
+
+    const contractor = this.getContractorById(thread.contractorId) || REGISTERED_CONTRACTORS[0];
+    const admin = this.getAdminIdentity();
+    const newMsgId = `MSG-${Math.floor(100 + Math.random() * 900)}`;
+    const now = new Date();
+    const timeFormatted = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+    const followUpMsg: ContractorMessage = {
+      id: newMsgId,
+      threadId: thread.threadId,
+      sender: 'admin',
+      senderName: admin.name,
+      senderEmail: admin.email,
+      recipientName: contractor.contactPerson,
+      recipientEmail: thread.contractorEmail,
+      subject: thread.subject.startsWith('Re: ') ? thread.subject : `Re: ${thread.subject}`,
+      body: params.body,
+      timestamp: `Today, ${timeFormatted}`,
+      status: 'sent',
+      priority: thread.priority,
+      ...(thread.complaintId ? { complaintId: thread.complaintId } : {}),
+      ...(thread.roadLocation ? { roadLocation: thread.roadLocation } : {}),
+    };
+
+    thread.messages.push(followUpMsg);
+    thread.lastUpdated = timeFormatted;
+    if (thread.status === 'work_completed') {
+      thread.status = 'awaiting_reply';
+    }
+
+    this.notify();
+    import('./firestoreService')
+      .then(({ updateThreadInFirestore }) => updateThreadInFirestore(thread))
+      .catch((err) => console.warn('[ContractorEmailStore] Failed to update thread in Firestore.', err));
+    return followUpMsg;
+  }
+
   replyAsContractor(params: {
     threadId: string;
     replyBody: string;
@@ -368,6 +444,7 @@ class ContractorEmailStore {
     if (!thread) return null;
 
     const contractor = this.getContractorById(thread.contractorId) || REGISTERED_CONTRACTORS[0];
+    const admin = this.getAdminIdentity();
     const newMsgId = `MSG-${Math.floor(100 + Math.random() * 900)}`;
     const now = new Date();
     const timeFormatted = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -378,21 +455,21 @@ class ContractorEmailStore {
       sender: 'contractor',
       senderName: contractor.contactPerson,
       senderEmail: contractor.email,
-      recipientName: 'DPW Chief Road Engineer (Admin)',
-      recipientEmail: 'admin.roads@nashikmunicipal.gov.in',
+      recipientName: admin.name,
+      recipientEmail: admin.email,
       subject: thread.subject.startsWith('Re: ') ? thread.subject : `Re: ${thread.subject}`,
       body: params.replyBody,
       timestamp: `Today, ${timeFormatted}`,
       status: 'acknowledged',
       priority: thread.priority,
-      complaintId: thread.complaintId,
-      roadLocation: thread.roadLocation,
+      ...(thread.complaintId ? { complaintId: thread.complaintId } : {}),
+      ...(thread.roadLocation ? { roadLocation: thread.roadLocation } : {}),
       constructionUpdate: {
-        statusLabel: params.statusLabel || 'Crew Mobilized & Work Underway',
-        progressPercent: params.progressPercent || 50,
-        materialUsed: params.materialUsed || 'Bitumen Grade VG-30 Hot-Mix',
-        crewsOnSite: params.crewsOnSite || 5,
-        completionEta: params.completionEta || 'Today before evening peak'
+        statusLabel: params.statusLabel || 'Repair Work Underway',
+        progressPercent: params.progressPercent ?? 50,
+        ...(params.materialUsed ? { materialUsed: params.materialUsed } : {}),
+        ...(typeof params.crewsOnSite === 'number' ? { crewsOnSite: params.crewsOnSite } : {}),
+        ...(params.completionEta ? { completionEta: params.completionEta } : {}),
       }
     };
 
@@ -408,6 +485,22 @@ class ContractorEmailStore {
     return replyMsg;
   }
 
+  markThreadCompleted(threadId: string): boolean {
+    const thread = this.threads.find(t => t.threadId === threadId);
+    if (!thread) return false;
+
+    const now = new Date();
+    const timeFormatted = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    thread.status = 'work_completed';
+    thread.lastUpdated = timeFormatted;
+
+    this.notify();
+    import('./firestoreService')
+      .then(({ updateThreadInFirestore }) => updateThreadInFirestore(thread))
+      .catch((err) => console.warn('[ContractorEmailStore] Failed to mark thread complete in Firestore.', err));
+    return true;
+  }
+
   deleteThread(threadId: string) {
     this.threads = this.threads.filter(t => t.threadId !== threadId);
     this.notify();
@@ -419,6 +512,7 @@ class ContractorEmailStore {
 
   destroy(): void {
     this.unsubscribeFirestore?.();
+    this.unsubscribeContractors?.();
   }
 
   subscribe(listener: () => void): () => void {

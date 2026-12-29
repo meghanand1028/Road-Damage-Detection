@@ -18,6 +18,7 @@ import email.policy
 import io
 import json
 import os
+import shutil
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -31,6 +32,8 @@ from PIL import ExifTags, Image, ImageOps
 
 BASE_DIR = Path(__file__).resolve().parent
 MODELS_DIR = BASE_DIR / "frontend_models"
+HF_BUCKET_ID = os.environ.get("HF_BUCKET_ID", "meghanand1028/onnx_model-bucket").strip().strip("/")
+HF_TOKEN = os.environ.get("HF_TOKEN", "").strip()
 
 MODEL_SPECS: Dict[str, Dict[str, Any]] = {
     "yolov5m": {
@@ -69,13 +72,48 @@ CLASS_NAMES = [
 _SESSION_CACHE: Dict[str, ort.InferenceSession] = {}
 
 
+def ensure_model_file(model_key: str) -> Path:
+    onnx_file = MODEL_SPECS[model_key]["onnx_file"]
+    model_path = MODELS_DIR / onnx_file
+    if model_path.exists() and model_path.stat().st_size > 1024 * 1024:
+        return model_path
+
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    candidate_urls = [
+        f"https://huggingface.co/buckets/{HF_BUCKET_ID}/resolve/{onnx_file}",
+        f"https://huggingface.co/buckets/{HF_BUCKET_ID}/resolve/frontend_models/{onnx_file}",
+    ]
+
+    last_err: Optional[Exception] = None
+    for url in candidate_urls:
+        tmp_path = model_path.with_suffix(".onnx.part")
+        try:
+            headers = {"User-Agent": "CivicRoad-Inference/1.0"}
+            if HF_TOKEN:
+                headers["Authorization"] = f"Bearer {HF_TOKEN}"
+            print(f"[RDD2022] Downloading {onnx_file} from {url} ...")
+            req = UrlRequest(url, headers=headers)
+            with urlopen(req, timeout=180) as resp, open(tmp_path, "wb") as out_file:
+                shutil.copyfileobj(resp, out_file, length=1024 * 1024)
+            if tmp_path.stat().st_size > 1024 * 1024:
+                tmp_path.replace(model_path)
+                print(f"[RDD2022] Cached {onnx_file} ({model_path.stat().st_size} bytes)")
+                return model_path
+            tmp_path.unlink(missing_ok=True)
+        except Exception as exc:
+            last_err = exc
+            tmp_path.unlink(missing_ok=True)
+
+    raise FileNotFoundError(
+        f"Model '{onnx_file}' not found locally or in Hugging Face bucket '{HF_BUCKET_ID}': {last_err}"
+    )
+
+
 def get_session(model_key: str) -> ort.InferenceSession:
     if model_key not in MODEL_SPECS:
         raise ValueError(f"Unsupported model '{model_key}'. Expected one of {list(MODEL_SPECS.keys())}")
     if model_key not in _SESSION_CACHE:
-        model_path = MODELS_DIR / MODEL_SPECS[model_key]["onnx_file"]
-        if not model_path.exists():
-            raise FileNotFoundError(f"Model file not found: {model_path}")
+        model_path = ensure_model_file(model_key)
         _SESSION_CACHE[model_key] = ort.InferenceSession(
             str(model_path), providers=["CPUExecutionProvider"]
         )
@@ -314,15 +352,17 @@ class InferenceHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         path = urlparse(self.path).path
         if path in ("/health", "/"):
-            available = [
+            cached = [
                 k for k, spec in MODEL_SPECS.items() if (MODELS_DIR / spec["onnx_file"]).exists()
             ]
             self._send_json(
                 200,
                 {
                     "status": "ok",
-                    "models": available,
+                    "models": list(MODEL_SPECS.keys()),
+                    "cached_models": cached,
                     "loaded": list(_SESSION_CACHE.keys()),
+                    "hf_bucket": HF_BUCKET_ID,
                 },
             )
             return

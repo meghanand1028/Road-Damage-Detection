@@ -19,6 +19,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { theme } from '../../theme';
 import { useTheme } from '../context/ThemeContext';
 import { Complaint, complaintsStore } from '../services/complaintsStore';
+import { ComplaintRoadImage, getComplaintImageSource, getFallbackRoadAsset } from '../components/ComplaintRoadImage';
 import {
   AnalysisSection,
   analyzeRoadImage,
@@ -29,17 +30,21 @@ import {
   DAMAGE_CLASS_MAP,
   DAMAGE_CLASSES,
   DamageCode,
+  deleteImageFromDb,
+  deleteSectionFromDb,
   getNextDefaultSectionName,
+  hydrateSectionImagesFromDb,
   loadAnalysisSections,
   ModelKey,
+  persistSectionImageToDb,
   RDD_MODELS,
   saveAnalysisSections,
   saveServerUrl,
   SectionImageItem,
   summarizeSection,
+  syncSectionToDb,
 } from '../services/modelAnalysisService';
 
-type TimeRange = 'all' | '7d' | '30d' | '90d';
 type SectionItemFilter = 'all' | 'potholes' | 'high' | 'clean' | 'pending';
 
 function createId(prefix: string): string {
@@ -50,8 +55,7 @@ export function AdminAnalyticsScreen() {
   const insets = useSafeAreaInsets();
   const { isDark } = useTheme();
 
-  // Live complaints & range filter
-  const [selectedRange, setSelectedRange] = useState<TimeRange>('all');
+  // Live complaints (used for importing reported photos into sections)
   const [complaints, setComplaints] = useState<Complaint[]>(complaintsStore.getComplaints());
 
   // Model & inference config (0.15 default calibrated for 5-epoch starter weights)
@@ -130,29 +134,6 @@ export function AdminAnalyticsScreen() {
     [sections, activeSectionId]
   );
 
-  // Filter complaints genuinely by timestamp
-  const filteredComplaints = useMemo(() => {
-    if (selectedRange === 'all') return complaints;
-    const days = selectedRange === '7d' ? 7 : selectedRange === '30d' ? 30 : 90;
-    const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
-    return complaints.filter((c) => {
-      const ts = Date.parse(c.timestamp);
-      return Number.isFinite(ts) ? ts >= cutoff : true;
-    });
-  }, [complaints, selectedRange]);
-
-  const totalDetected = filteredComplaints.length;
-  const criticalCount = filteredComplaints.filter((c) => c.severity === 'Critical').length;
-  const pendingCount = filteredComplaints.filter(
-    (c) => c.status === 'new' || c.status === 'under-review'
-  ).length;
-  const inProgressCount = filteredComplaints.filter(
-    (c) => c.status === 'assigned' || c.status === 'in-progress'
-  ).length;
-  const resolvedCount = filteredComplaints.filter((c) => c.status === 'resolved').length;
-  const resolutionRate =
-    totalDetected > 0 ? Math.round((resolvedCount / totalDetected) * 100) : 0;
-
   const activeModelSpec = RDD_MODELS.find((m) => m.key === selectedModel) || RDD_MODELS[0];
 
   const cardBg = isDark ? '#09090b' : '#ffffff';
@@ -176,6 +157,7 @@ export function AdminAnalyticsScreen() {
       items: [],
     };
     updateSections((prev) => [created, ...prev]);
+    syncSectionToDb(created);
     setNewSectionName('');
     setSectionFilter('all');
     setExpandedItemId(null);
@@ -183,12 +165,14 @@ export function AdminAnalyticsScreen() {
     setActiveSectionId(created.id);
   };
 
-  const handleEnterSection = (section: AnalysisSection) => {
+  const handleEnterSection = async (section: AnalysisSection) => {
     setSelectedModel(section.modelKey || 'yolov5m');
     setSectionFilter('all');
     setExpandedItemId(section.items[0]?.id || null);
     setBatchError(null);
     setActiveSectionId(section.id);
+    const hydrated = await hydrateSectionImagesFromDb(section);
+    updateSections((prev) => prev.map((s) => (s.id === hydrated.id ? hydrated : s)));
   };
 
   const handleExitSection = () => {
@@ -218,6 +202,7 @@ export function AdminAnalyticsScreen() {
               setActiveSectionId(null);
             }
             updateSections((prev) => prev.filter((s) => s.id !== section.id));
+            deleteSectionFromDb(section.id);
           },
         },
       ]
@@ -229,26 +214,39 @@ export function AdminAnalyticsScreen() {
     const trimmed = renameDraft.trim();
     if (!trimmed) return;
     updateSections((prev) =>
-      prev.map((s) =>
-        s.id === renameTarget.id ? { ...s, name: trimmed, updatedAt: new Date().toISOString() } : s
-      )
+      prev.map((s) => {
+        if (s.id === renameTarget.id) {
+          const updated = { ...s, name: trimmed, updatedAt: new Date().toISOString() };
+          syncSectionToDb(updated);
+          return updated;
+        }
+        return s;
+      })
     );
     setRenameTarget(null);
   };
 
   const appendItemsToActiveSection = (newItems: SectionImageItem[]) => {
     if (!activeSectionId || newItems.length === 0) return;
+    const secId = activeSectionId;
     updateSections((prev) =>
-      prev.map((s) =>
-        s.id === activeSectionId
-          ? {
-              ...s,
-              updatedAt: new Date().toISOString(),
-              items: [...s.items, ...newItems],
-            }
-          : s
-      )
+      prev.map((s) => {
+        if (s.id === secId) {
+          const updated = {
+            ...s,
+            updatedAt: new Date().toISOString(),
+            items: [...s.items, ...newItems],
+          };
+          syncSectionToDb(updated);
+          return updated;
+        }
+        return s;
+      })
     );
+    // Persist each applied road image to Firestore `analysisImages` collection
+    newItems.forEach((item) => {
+      persistSectionImageToDb(secId, item);
+    });
     setBatchError(null);
   };
 
@@ -263,7 +261,7 @@ export function AdminAnalyticsScreen() {
         mediaTypes: ['images'],
         allowsMultipleSelection: true,
         selectionLimit: 0,
-        quality: 0.85,
+        quality: 0.45,
         base64: true,
         exif: true,
       });
@@ -294,7 +292,7 @@ export function AdminAnalyticsScreen() {
       }
       const res = await ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
-        quality: 0.85,
+        quality: 0.45,
         base64: true,
         exif: true,
       });
@@ -324,11 +322,20 @@ export function AdminAnalyticsScreen() {
       return;
     }
     const chosen = complaints.filter((c) => selectedReportIds.includes(c.id));
-    const mapped: SectionImageItem[] = chosen.map((c) => ({
-      id: createId(`rep-${c.id}`),
-      uri: c.geoTagImage.uri,
-      filename: `${c.id} • ${c.category}`,
-    }));
+    const mapped: SectionImageItem[] = chosen.map((c) => {
+      const src = getComplaintImageSource(c.geoTagImage?.uri, c.category);
+      const resolvedUri =
+        typeof src === 'number'
+          ? Image.resolveAssetSource(src)?.uri ||
+            Image.resolveAssetSource(getFallbackRoadAsset(c.category))?.uri ||
+            ''
+          : (src as { uri?: string })?.uri || c.geoTagImage.uri;
+      return {
+        id: createId(`rep-${c.id}`),
+        uri: resolvedUri,
+        filename: `${c.id} • ${c.category}`,
+      };
+    });
     appendItemsToActiveSection(mapped);
     setSelectedReportIds([]);
     setReportPickerVisible(false);
@@ -336,17 +343,22 @@ export function AdminAnalyticsScreen() {
 
   const handleRemoveImageFromSection = (itemId: string) => {
     if (!activeSectionId || batchProgress.running) return;
+    const secId = activeSectionId;
     updateSections((prev) =>
-      prev.map((s) =>
-        s.id === activeSectionId
-          ? {
-              ...s,
-              updatedAt: new Date().toISOString(),
-              items: s.items.filter((i) => i.id !== itemId),
-            }
-          : s
-      )
+      prev.map((s) => {
+        if (s.id === secId) {
+          const updated = {
+            ...s,
+            updatedAt: new Date().toISOString(),
+            items: s.items.filter((i) => i.id !== itemId),
+          };
+          syncSectionToDb(updated);
+          return updated;
+        }
+        return s;
+      })
     );
+    deleteImageFromDb(itemId);
     if (expandedItemId === itemId) {
       setExpandedItemId(null);
     }
@@ -405,27 +417,28 @@ export function AdminAnalyticsScreen() {
           enabledClasses,
         });
         hadSuccess = true;
+        const analyzedItem: SectionImageItem = {
+          ...item,
+          result,
+          naturalSize: result.image_size || item.naturalSize,
+          error: undefined,
+          analyzedAt: new Date().toISOString(),
+        };
+        persistSectionImageToDb(sectionId, analyzedItem);
         updateSections((prev) =>
-          prev.map((s) =>
-            s.id === sectionId
-              ? {
-                  ...s,
-                  modelKey: selectedModel,
-                  updatedAt: new Date().toISOString(),
-                  items: s.items.map((it) =>
-                    it.id === item.id
-                      ? {
-                          ...it,
-                          result,
-                          naturalSize: result.image_size || it.naturalSize,
-                          error: undefined,
-                          analyzedAt: new Date().toISOString(),
-                        }
-                      : it
-                  ),
-                }
-              : s
-          )
+          prev.map((s) => {
+            if (s.id === sectionId) {
+              const updated = {
+                ...s,
+                modelKey: selectedModel,
+                updatedAt: new Date().toISOString(),
+                items: s.items.map((it) => (it.id === item.id ? analyzedItem : it)),
+              };
+              syncSectionToDb(updated);
+              return updated;
+            }
+            return s;
+          })
         );
       } catch (err: any) {
         const msg = err?.message || 'Model analysis failed';
@@ -730,72 +743,33 @@ export function AdminAnalyticsScreen() {
             </View>
           </View>
         ) : (
-          <>
-            <View style={styles.headerTop}>
-              <View style={{ flex: 1, minWidth: 0, paddingRight: 8 }}>
-                <Text style={[styles.headerTitle, { color: textPrimary }]} numberOfLines={1}>
-                  Civic Road Analytics
-                </Text>
-                <Text style={[styles.headerSubtitle, { color: textSecondary }]} numberOfLines={1}>
-                  Live Metrics & Section-Wise Model Analysis
-                </Text>
-              </View>
-              <TouchableOpacity
-                style={[styles.modelHeaderBadge, { backgroundColor: theme.colors.primary + '15' }]}
-                onPress={() => {
-                  setEndpointDraft(engineUrl);
-                  setEndpointModalVisible(true);
-                }}
-              >
-                <View
-                  style={[
-                    styles.engineDot,
-                    { backgroundColor: engineOnline ? '#16a34a' : '#d97706' },
-                  ]}
-                />
-                <Text style={styles.modelHeaderBadgeText} numberOfLines={1}>
-                  {activeModelSpec.name}
-                </Text>
-              </TouchableOpacity>
+          <View style={styles.headerTop}>
+            <View style={{ flex: 1, minWidth: 0, paddingRight: 8 }}>
+              <Text style={[styles.headerTitle, { color: textPrimary }]} numberOfLines={1}>
+                Civic Road Analytics
+              </Text>
+              <Text style={[styles.headerSubtitle, { color: textSecondary }]} numberOfLines={1}>
+                Section-Wise Road Damage Model Analysis
+              </Text>
             </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.rangeScroller}
-              contentContainerStyle={styles.rangeContent}
+            <TouchableOpacity
+              style={[styles.modelHeaderBadge, { backgroundColor: theme.colors.primary + '15' }]}
+              onPress={() => {
+                setEndpointDraft(engineUrl);
+                setEndpointModalVisible(true);
+              }}
             >
-              {(
-                [
-                  { key: 'all', label: 'All Time' },
-                  { key: '7d', label: '7 Days' },
-                  { key: '30d', label: '30 Days' },
-                  { key: '90d', label: '90 Days' },
-                ] as { key: TimeRange; label: string }[]
-              ).map((r) => (
-                <TouchableOpacity
-                  key={r.key}
-                  style={[
-                    styles.rangePill,
-                    { backgroundColor: surfaceMuted },
-                    selectedRange === r.key && styles.rangePillActive,
-                  ]}
-                  onPress={() => setSelectedRange(r.key)}
-                >
-                  <Text
-                    style={[
-                      styles.rangeText,
-                      { color: textSecondary },
-                      selectedRange === r.key && styles.rangeTextActive,
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {r.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </>
+              <View
+                style={[
+                  styles.engineDot,
+                  { backgroundColor: engineOnline ? '#16a34a' : '#d97706' },
+                ]}
+              />
+              <Text style={styles.modelHeaderBadgeText} numberOfLines={1}>
+                {activeModelSpec.name}
+              </Text>
+            </TouchableOpacity>
+          </View>
         )}
       </View>
 
@@ -808,107 +782,6 @@ export function AdminAnalyticsScreen() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Top 4 Live KPI Cards */}
-          <View style={styles.kpiGrid}>
-            <View style={[styles.kpiCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
-              <View style={styles.kpiHeader}>
-                <Text style={[styles.kpiLabel, { color: textSecondary }]} numberOfLines={1}>
-                  Total Reports
-                </Text>
-                <View style={[styles.kpiIconBox, { backgroundColor: theme.colors.errorContainer }]}>
-                  <MaterialIcons name="warning" size={15} color={theme.colors.onErrorContainer} />
-                </View>
-              </View>
-              <Text style={[styles.kpiValue, { color: textPrimary }]} numberOfLines={1}>
-                {totalDetected}
-              </Text>
-              <View style={styles.kpiTrend}>
-                <MaterialIcons name="priority-high" size={13} color={theme.colors.error} />
-                <Text
-                  style={[styles.kpiTrendText, { color: theme.colors.error }]}
-                  numberOfLines={1}
-                >
-                  {criticalCount} Critical
-                </Text>
-              </View>
-            </View>
-
-            <View style={[styles.kpiCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
-              <View style={styles.kpiHeader}>
-                <Text style={[styles.kpiLabel, { color: textSecondary }]} numberOfLines={1}>
-                  Pending Review
-                </Text>
-                <View
-                  style={[styles.kpiIconBox, { backgroundColor: theme.colors.secondaryContainer }]}
-                >
-                  <MaterialIcons
-                    name="hourglass-top"
-                    size={15}
-                    color={theme.colors.onSecondaryContainer}
-                  />
-                </View>
-              </View>
-              <Text style={[styles.kpiValue, { color: textPrimary }]} numberOfLines={1}>
-                {pendingCount}
-              </Text>
-              <View style={styles.kpiTrend}>
-                <MaterialIcons name="inbox" size={13} color={textSecondary} />
-                <Text style={[styles.kpiTrendText, { color: textSecondary }]} numberOfLines={1}>
-                  Awaiting dispatch
-                </Text>
-              </View>
-            </View>
-
-            <View style={[styles.kpiCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
-              <View style={styles.kpiHeader}>
-                <Text style={[styles.kpiLabel, { color: textSecondary }]} numberOfLines={1}>
-                  In Progress
-                </Text>
-                <View
-                  style={[styles.kpiIconBox, { backgroundColor: theme.colors.tertiaryContainer }]}
-                >
-                  <MaterialIcons
-                    name="engineering"
-                    size={15}
-                    color={theme.colors.onTertiaryContainer}
-                  />
-                </View>
-              </View>
-              <Text style={[styles.kpiValue, { color: textPrimary }]} numberOfLines={1}>
-                {inProgressCount}
-              </Text>
-              <View style={styles.kpiTrend}>
-                <MaterialIcons name="construction" size={13} color={theme.colors.primary} />
-                <Text style={[styles.kpiTrendText, { color: textSecondary }]} numberOfLines={1}>
-                  Assigned / Active
-                </Text>
-              </View>
-            </View>
-
-            <View style={[styles.kpiCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
-              <View style={styles.kpiHeader}>
-                <Text style={[styles.kpiLabel, { color: textSecondary }]} numberOfLines={1}>
-                  Resolution Rate
-                </Text>
-                <View style={[styles.kpiIconBox, { backgroundColor: theme.colors.primaryFixed }]}>
-                  <MaterialIcons name="verified" size={15} color={theme.colors.onPrimaryFixed} />
-                </View>
-              </View>
-              <Text style={[styles.kpiValue, { color: textPrimary }]} numberOfLines={1}>
-                {resolutionRate}%
-              </Text>
-              <View style={styles.kpiTrend}>
-                <MaterialIcons name="check-circle" size={13} color={theme.colors.tertiary} />
-                <Text
-                  style={[styles.kpiTrendText, { color: theme.colors.tertiary }]}
-                  numberOfLines={1}
-                >
-                  {resolvedCount} resolved
-                </Text>
-              </View>
-            </View>
-          </View>
-
           {/* Create New Analysis Section */}
           <View style={[styles.card, { backgroundColor: cardBg, borderColor: cardBorder }]}>
             <View style={styles.cardHeader}>
@@ -2002,7 +1875,7 @@ export function AdminAnalyticsScreen() {
                       )
                     }
                   >
-                    <Image source={{ uri: c.geoTagImage.uri }} style={styles.reportThumb} />
+                    <ComplaintRoadImage uri={c.geoTagImage?.uri} category={c.category} style={styles.reportThumb} />
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text
                         style={[styles.reportPickTitle, { color: textPrimary }]}
@@ -2129,88 +2002,9 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
-  rangeScroller: {
-    marginTop: 12,
-    marginHorizontal: -theme.spacing.gutter,
-  },
-  rangeContent: {
-    paddingHorizontal: theme.spacing.gutter,
-    gap: 6,
-  },
-  rangePill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-  rangePillActive: {
-    backgroundColor: theme.colors.primary,
-  },
-  rangeText: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  rangeTextActive: {
-    color: '#ffffff',
-  },
   scrollContent: {
     padding: theme.spacing.gutter,
     gap: 14,
-  },
-  kpiGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    rowGap: 10,
-  },
-  kpiCard: {
-    width: '48.5%',
-    minWidth: 0,
-    padding: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-    justifyContent: 'space-between',
-  },
-  kpiHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 6,
-  },
-  kpiLabel: {
-    flex: 1,
-    minWidth: 0,
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  kpiIconBox: {
-    width: 26,
-    height: 26,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  kpiValue: {
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 22,
-    fontWeight: '800',
-    marginTop: 8,
-    letterSpacing: -0.5,
-  },
-  kpiTrend: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 4,
-  },
-  kpiTrendText: {
-    flex: 1,
-    minWidth: 0,
-    fontFamily: theme.typography.fontFamily,
-    fontSize: 11,
-    fontWeight: '500',
   },
   card: {
     borderRadius: 16,

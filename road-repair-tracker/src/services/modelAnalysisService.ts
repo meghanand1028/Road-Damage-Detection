@@ -312,7 +312,7 @@ function readBlobAsBase64(blob: Blob): Promise<string> {
   });
 }
 
-async function readLocalUriAsBase64(uri: string): Promise<string> {
+export async function readLocalUriAsBase64(uri: string): Promise<string> {
   if (uri.startsWith('data:')) {
     const commaIdx = uri.indexOf(',');
     return commaIdx >= 0 ? uri.slice(commaIdx + 1) : uri;
@@ -436,18 +436,182 @@ export function getNextDefaultSectionName(sections: AnalysisSection[]): string {
 }
 
 export async function loadAnalysisSections(): Promise<AnalysisSection[]> {
+  let localSections: AnalysisSection[] = [];
   try {
     const raw = await AsyncStorage.getItem(SECTIONS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as AnalysisSection[]) : [];
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        localSections = parsed as AnalysisSection[];
+      }
+    }
   } catch {
-    return [];
+    localSections = [];
   }
+
+  try {
+    const {
+      fetchAnalysisSectionsFromFirestore,
+      saveAnalysisSectionToFirestore,
+    } = await import('./firestoreService');
+    const remoteSections = await fetchAnalysisSectionsFromFirestore();
+
+    if (remoteSections.length > 0) {
+      // Merge local item URIs if remote references firestore placeholder, or hydrate in background
+      const localItemUriById = new Map<string, string>();
+      localSections.forEach((sec) => {
+        sec.items.forEach((it) => {
+          if (it.uri && !it.uri.startsWith('firestore:')) {
+            localItemUriById.set(it.id, it.uri);
+          }
+        });
+      });
+
+      const merged = remoteSections.map((sec) => ({
+        ...sec,
+        items: sec.items.map((it) => {
+          const localUri = localItemUriById.get(it.id);
+          if (it.uri?.startsWith('firestore:') && localUri) {
+            return { ...it, uri: localUri };
+          }
+          return it;
+        }),
+      }));
+
+      // Hydrate any remaining firestore-stored images from analysisImages collection
+      const hydrated = await Promise.all(merged.map((sec) => hydrateSectionImagesFromDb(sec)));
+      await AsyncStorage.setItem(SECTIONS_STORAGE_KEY, JSON.stringify(hydrated)).catch(() => {});
+      return hydrated;
+    }
+
+    // If Firestore is empty and user had local sections, push them to Firestore
+    if (localSections.length > 0) {
+      await Promise.all(
+        localSections.map(async (sec) => {
+          await saveAnalysisSectionToFirestore(sec);
+          await Promise.all(sec.items.map((it) => persistSectionImageToDb(sec.id, it)));
+        })
+      ).catch(() => {});
+    }
+  } catch {
+    // Offline or Firestore unavailable: fall back to AsyncStorage
+  }
+
+  return localSections;
 }
 
 export async function saveAnalysisSections(sections: AnalysisSection[]): Promise<void> {
   await AsyncStorage.setItem(SECTIONS_STORAGE_KEY, JSON.stringify(sections)).catch(() => {});
+}
+
+export async function hydrateSectionImagesFromDb(
+  section: AnalysisSection
+): Promise<AnalysisSection> {
+  const needsHydration = section.items.some(
+    (it) => !it.uri || it.uri.startsWith('firestore:')
+  );
+  if (!needsHydration) return section;
+
+  try {
+    const { fetchAnalysisImagesForSection } = await import('./firestoreService');
+    const records = await fetchAnalysisImagesForSection(section.id);
+    if (records.length === 0) return section;
+
+    const byId = new Map(records.map((r) => [r.id, r]));
+    return {
+      ...section,
+      items: section.items.map((it) => {
+        const rec = byId.get(it.id);
+        if (rec?.imageDataUrl && (!it.uri || it.uri.startsWith('firestore:'))) {
+          return {
+            ...it,
+            uri: rec.imageDataUrl,
+            naturalSize: it.naturalSize || rec.naturalSize,
+          };
+        }
+        return it;
+      }),
+    };
+  } catch {
+    return section;
+  }
+}
+
+export async function persistSectionImageToDb(
+  sectionId: string,
+  item: SectionImageItem
+): Promise<void> {
+  try {
+    const session = userSession.getSession();
+    let dataUrl: string | undefined;
+
+    if (item.uri.startsWith('data:')) {
+      if (item.uri.length <= 750000) {
+        dataUrl = item.uri;
+      }
+    } else if (/^https?:\/\//i.test(item.uri)) {
+      dataUrl = item.uri;
+    } else if (!item.uri.startsWith('firestore:')) {
+      try {
+        const b64 = await readLocalUriAsBase64(item.uri);
+        if (b64 && b64.length <= 720000) {
+          dataUrl = `data:image/jpeg;base64,${b64}`;
+        }
+      } catch {
+        // Ignore if local file cannot be read
+      }
+    }
+
+    const { saveAnalysisImageToFirestore } = await import('./firestoreService');
+    await saveAnalysisImageToFirestore({
+      id: item.id,
+      sectionId,
+      filename: item.filename,
+      naturalSize: item.naturalSize,
+      imageDataUrl: dataUrl,
+      detections: item.result?.detections,
+      modelUsed: item.result?.model_used,
+      inferenceMs: item.result?.inference_ms,
+      uploadedByUid: session?.uid,
+      uploadedByEmail: session?.email || session?.phone || session?.username,
+      analyzedAt: item.analyzedAt,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.warn('[ModelAnalysisService] Failed to persist image to Firestore.', err);
+  }
+}
+
+export async function syncSectionToDb(section: AnalysisSection): Promise<void> {
+  try {
+    const session = userSession.getSession();
+    const { saveAnalysisSectionToFirestore } = await import('./firestoreService');
+    await saveAnalysisSectionToFirestore({
+      ...section,
+      createdByUid: session?.uid,
+      createdByName: session?.username || session?.email || 'DPW Admin',
+    });
+  } catch (err) {
+    console.warn('[ModelAnalysisService] Failed to sync section to Firestore.', err);
+  }
+}
+
+export async function deleteSectionFromDb(sectionId: string): Promise<void> {
+  try {
+    const { deleteAnalysisSectionFromFirestore } = await import('./firestoreService');
+    await deleteAnalysisSectionFromFirestore(sectionId);
+  } catch (err) {
+    console.warn('[ModelAnalysisService] Failed to delete section from Firestore.', err);
+  }
+}
+
+export async function deleteImageFromDb(imageId: string): Promise<void> {
+  try {
+    const { deleteAnalysisImageFromFirestore } = await import('./firestoreService');
+    await deleteAnalysisImageFromFirestore(imageId);
+  } catch (err) {
+    console.warn('[ModelAnalysisService] Failed to delete image from Firestore.', err);
+  }
 }
 
 export function summarizeSection(section: AnalysisSection): SectionSummary {

@@ -31,7 +31,15 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
 .env*.local
+
+# Python cache & large model weights (hosted on Hugging Face bucket)
+__pycache__/
+*.pyc
+model info and model in binary formate/frontend_models/*.onnx
+model info and model in binary formate/frontend_models/*.pt
+model info and model in binary formate/frontend_models/*.part
 
 # typescript
 *.tsbuildinfo

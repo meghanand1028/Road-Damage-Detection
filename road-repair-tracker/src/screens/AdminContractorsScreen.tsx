@@ -1,24 +1,66 @@
 
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Image, Modal, Linking } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Image, Modal, Linking, Alert } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { theme } from '../../theme';
 import { useTheme } from '../context/ThemeContext';
-import { REGISTERED_CONTRACTORS, ContractorProfile } from '../services/contractorEmailStore';
+import { contractorEmailStore, ContractorProfile } from '../services/contractorEmailStore';
 
 export function AdminContractorsScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { isDark } = useTheme();
+  const [contractors, setContractors] = useState<ContractorProfile[]>(contractorEmailStore.getContractors());
   const [searchQuery, setSearchQuery] = useState('');
   const [isModalVisible, setIsModalVisible] = useState(false);
 
-  const filteredContractors = REGISTERED_CONTRACTORS.filter(c => 
+  const [newName, setNewName] = useState('');
+  const [newContactPerson, setNewContactPerson] = useState('');
+  const [newPhone, setNewPhone] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newSpecialty, setNewSpecialty] = useState('');
+  const [newWards, setNewWards] = useState('');
+
+  React.useEffect(() => {
+    const unsub = contractorEmailStore.subscribe(() => {
+      setContractors([...contractorEmailStore.getContractors()]);
+    });
+    return unsub;
+  }, []);
+
+  const filteredContractors = contractors.filter(c => 
     c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
     c.specialty.toLowerCase().includes(searchQuery.toLowerCase()) ||
     c.contactPerson.toLowerCase().includes(searchQuery.toLowerCase()) ||
     c.assignedWards.toLowerCase().includes(searchQuery.toLowerCase())
   );
+
+  const handleRegisterContractor = async () => {
+    if (!newName.trim() || !newContactPerson.trim() || !newPhone.trim() || !newEmail.trim()) {
+      Alert.alert('Missing Details', 'Please enter company name, contact person, phone, and email.');
+      return;
+    }
+    await contractorEmailStore.addContractor({
+      name: newName.trim(),
+      contactPerson: newContactPerson.trim(),
+      phone: newPhone.trim(),
+      email: newEmail.trim(),
+      specialty: newSpecialty.trim() || 'Road Repair & Asphalt Works',
+      assignedWards: newWards.trim() || 'Nashik Municipal Zone',
+      rating: 4.8,
+      activeCrews: 1,
+      totalCrews: 1,
+      slaPercent: 98.0,
+      capacity: 'Available',
+    });
+    setNewName('');
+    setNewContactPerson('');
+    setNewPhone('');
+    setNewEmail('');
+    setNewSpecialty('');
+    setNewWards('');
+    setIsModalVisible(false);
+  };
 
   return (
     <View style={[styles.container, { paddingTop: insets.top, backgroundColor: isDark ? '#000000' : '#ffffff' }]}>
@@ -29,11 +71,18 @@ export function AdminContractorsScreen({ navigation }: any) {
             <View style={styles.headerSubtitleRow}>
               <View style={styles.tertiaryDot} />
               <Text style={[styles.headerSubtitle, { color: isDark ? '#a1a1aa' : '#71717a' }]}>
-                {REGISTERED_CONTRACTORS.length} Registered Municipal Road Contractors
+                {contractors.length} Registered Municipal Road Contractors
               </Text>
             </View>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <TouchableOpacity 
+              style={[styles.registerBtn, { backgroundColor: isDark ? '#18181b' : '#f4f4f5' }]} 
+              onPress={() => setIsModalVisible(true)}
+            >
+              <MaterialIcons name="add" size={16} color={isDark ? '#ffffff' : theme.colors.primary} />
+              <Text style={[styles.registerBtnText, { color: isDark ? '#ffffff' : theme.colors.primary }]}>Add</Text>
+            </TouchableOpacity>
             <TouchableOpacity 
               style={[styles.registerBtn, { backgroundColor: theme.colors.primary }]} 
               onPress={() => navigation.navigate('AdminEmails')}
@@ -57,43 +106,6 @@ export function AdminContractorsScreen({ navigation }: any) {
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* Metric Tiles */}
-        <View style={styles.metricsGrid}>
-          <View style={[styles.metricCard, { backgroundColor: isDark ? '#000000' : '#ffffff', borderColor: isDark ? '#18181b' : '#e4e4e7', borderWidth: 1 }]}>
-            <View style={styles.metricHeader}>
-              <Text style={[styles.metricLabel, { color: isDark ? '#a1a1aa' : '#71717a' }]} numberOfLines={1}>Firms Active</Text>
-              <MaterialIcons name="business" size={18} color={theme.colors.primary} />
-            </View>
-            <Text style={[styles.metricValue, { color: isDark ? '#ffffff' : '#09090b' }]}>{REGISTERED_CONTRACTORS.length}</Text>
-            <View style={styles.metricTrend}>
-              <MaterialIcons name="verified" size={12} color={theme.colors.tertiary} />
-              <Text style={styles.metricTrendText}>DPW Certified</Text>
-            </View>
-          </View>
-          
-          <View style={[styles.metricCard, { backgroundColor: isDark ? '#000000' : '#ffffff', borderColor: isDark ? '#18181b' : '#e4e4e7', borderWidth: 1 }]}>
-            <View style={styles.metricHeader}>
-              <Text style={[styles.metricLabel, { color: isDark ? '#a1a1aa' : '#71717a' }]} numberOfLines={1}>Avg SLA</Text>
-              <MaterialIcons name="speed" size={18} color={theme.colors.tertiary} />
-            </View>
-            <Text style={[styles.metricValue, { color: isDark ? '#ffffff' : '#09090b' }]}>97.4%</Text>
-            <View style={styles.metricTrend}>
-              <Text style={[styles.metricTrendText, { color: isDark ? '#a1a1aa' : theme.colors.onSurfaceVariant }]}>High compliance</Text>
-            </View>
-          </View>
-
-          <View style={[styles.metricCard, { backgroundColor: isDark ? '#000000' : '#ffffff', borderColor: isDark ? '#18181b' : '#e4e4e7', borderWidth: 1 }]}>
-            <View style={styles.metricHeader}>
-              <Text style={[styles.metricLabel, { color: isDark ? '#a1a1aa' : '#71717a' }]} numberOfLines={1}>Crews On-Duty</Text>
-              <MaterialIcons name="groups" size={18} color={theme.colors.secondary} />
-            </View>
-            <Text style={[styles.metricValue, { color: isDark ? '#ffffff' : '#09090b' }]}>14<Text style={[styles.metricValueSmall, { color: isDark ? '#71717a' : theme.colors.onSurfaceVariant }]}>/18</Text></Text>
-            <View style={styles.metricTrend}>
-              <Text style={[styles.metricTrendText, { color: isDark ? '#a1a1aa' : theme.colors.onSurfaceVariant }]}>4 Standby</Text>
-            </View>
-          </View>
-        </View>
-
         {/* Contractor Cards */}
         <View style={styles.cardContainer}>
           {filteredContractors.map((c) => (
@@ -107,41 +119,31 @@ export function AdminContractorsScreen({ navigation }: any) {
                 </View>
                 <View style={styles.cardInfo}>
                   <View style={styles.cardTitleRow}>
-                    <Text style={[styles.cardTitle, { color: isDark ? '#ffffff' : '#09090b' }]} numberOfLines={1}>{c.name}</Text>
+                    <Text style={[styles.cardTitle, { color: isDark ? '#ffffff' : '#09090b', flexShrink: 1 }]} numberOfLines={1}>{c.name}</Text>
                     <MaterialIcons name="verified" size={16} color={theme.colors.primary} />
                   </View>
-                  <View style={styles.cardSubtitleRow}>
-                    <View style={styles.statusBadgeBusy}>
-                      <Text style={styles.statusBadgeBusyText}>{c.capacity}</Text>
-                    </View>
-                    <Text style={[styles.activeCount, { color: isDark ? '#a1a1aa' : theme.colors.onSurfaceVariant }]}>
-                      {c.activeCrews}/{c.totalCrews} Crews Active
-                    </Text>
-                  </View>
+                  <Text style={[styles.activeCount, { color: isDark ? '#a1a1aa' : theme.colors.onSurfaceVariant, marginTop: 2 }]} numberOfLines={1}>
+                    {c.specialty}
+                  </Text>
                 </View>
-              </View>
-
-              <View style={[styles.tradeTag, { backgroundColor: isDark ? '#18181b' : '#f4f4f5' }]}>
-                <MaterialIcons name="layers" size={15} color={theme.colors.primary} />
-                <Text style={[styles.tradeTagText, { color: isDark ? '#ffffff' : '#09090b' }]}>{c.specialty}</Text>
               </View>
 
               <View style={[styles.detailGrid, { backgroundColor: isDark ? '#09090b' : '#f4f4f5' }]}>
-                <View style={styles.detailItem}>
+                <View style={[styles.detailItem, { width: '100%' }]}>
+                  <MaterialIcons name="person" size={16} color={isDark ? '#a1a1aa' : theme.colors.outline} />
+                  <Text style={[styles.detailText, { color: isDark ? '#a1a1aa' : theme.colors.onSurfaceVariant }]} numberOfLines={1}>{c.contactPerson}</Text>
+                </View>
+                <View style={[styles.detailItem, { width: '100%' }]}>
+                  <MaterialIcons name="phone" size={16} color={isDark ? '#a1a1aa' : theme.colors.outline} />
+                  <Text style={[styles.detailText, { color: isDark ? '#a1a1aa' : theme.colors.onSurfaceVariant }]} numberOfLines={1}>{c.phone}</Text>
+                </View>
+                <View style={[styles.detailItem, { width: '100%' }]}>
+                  <MaterialIcons name="email" size={16} color={isDark ? '#a1a1aa' : theme.colors.outline} />
+                  <Text style={[styles.detailText, { color: isDark ? '#a1a1aa' : theme.colors.onSurfaceVariant }]} numberOfLines={1}>{c.email}</Text>
+                </View>
+                <View style={[styles.detailItem, { width: '100%' }]}>
                   <MaterialIcons name="location-on" size={16} color={isDark ? '#a1a1aa' : theme.colors.outline} />
                   <Text style={[styles.detailText, { color: isDark ? '#a1a1aa' : theme.colors.onSurfaceVariant }]} numberOfLines={1}>{c.assignedWards}</Text>
-                </View>
-                <View style={styles.detailItem}>
-                  <MaterialIcons name="person" size={16} color={isDark ? '#a1a1aa' : theme.colors.outline} />
-                  <Text style={[styles.detailText, { color: isDark ? '#a1a1aa' : theme.colors.onSurfaceVariant }]} numberOfLines={1}>{c.contactPerson.split('(')[0]}</Text>
-                </View>
-                <View style={styles.detailItem}>
-                  <MaterialIcons name="star" size={16} color={theme.colors.tertiary} />
-                  <Text style={[styles.detailTextBold, { color: isDark ? '#ffffff' : '#09090b' }]}>★ {c.rating}</Text>
-                </View>
-                <View style={styles.detailItem}>
-                  <MaterialIcons name="verified-user" size={16} color={theme.colors.primary} />
-                  <Text style={[styles.detailTextBold, { color: isDark ? '#ffffff' : '#09090b' }]}>{c.slaPercent}% SLA</Text>
                 </View>
               </View>
 
@@ -197,46 +199,78 @@ export function AdminContractorsScreen({ navigation }: any) {
 
             <View style={styles.form}>
               <View style={styles.inputGroup}>
-                <Text style={[styles.label, { color: isDark ? '#a1a1aa' : '#71717a' }]}>Company / Crew Name</Text>
+                <Text style={[styles.label, { color: isDark ? '#a1a1aa' : '#71717a' }]}>Company Name</Text>
                 <TextInput 
                   style={[styles.input, { backgroundColor: isDark ? '#18181b' : '#f4f4f5', color: isDark ? '#ffffff' : '#09090b', borderColor: isDark ? '#27272a' : '#e4e4e7', borderWidth: 1 }]} 
                   placeholder="e.g. Keystone Roadways LLC" 
                   placeholderTextColor={isDark ? '#71717a' : undefined}
+                  value={newName}
+                  onChangeText={setNewName}
+                />
+              </View>
+              <View style={styles.inputGroup}>
+                <Text style={[styles.label, { color: isDark ? '#a1a1aa' : '#71717a' }]}>Contact Person</Text>
+                <TextInput 
+                  style={[styles.input, { backgroundColor: isDark ? '#18181b' : '#f4f4f5', color: isDark ? '#ffffff' : '#09090b', borderColor: isDark ? '#27272a' : '#e4e4e7', borderWidth: 1 }]} 
+                  placeholder="e.g. Suresh Kulkarni" 
+                  placeholderTextColor={isDark ? '#71717a' : undefined}
+                  value={newContactPerson}
+                  onChangeText={setNewContactPerson}
                 />
               </View>
               <View style={styles.inputRow}>
                 <View style={[styles.inputGroup, { flex: 1 }]}>
-                  <Text style={[styles.label, { color: isDark ? '#a1a1aa' : '#71717a' }]}>License #</Text>
+                  <Text style={[styles.label, { color: isDark ? '#a1a1aa' : '#71717a' }]}>Phone</Text>
                   <TextInput 
                     style={[styles.input, { backgroundColor: isDark ? '#18181b' : '#f4f4f5', color: isDark ? '#ffffff' : '#09090b', borderColor: isDark ? '#27272a' : '#e4e4e7', borderWidth: 1 }]} 
-                    placeholder="MC-2024-981" 
+                    placeholder="+91 98220 00000" 
+                    keyboardType="phone-pad"
                     placeholderTextColor={isDark ? '#71717a' : undefined}
+                    value={newPhone}
+                    onChangeText={setNewPhone}
+                  />
+                </View>
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={[styles.label, { color: isDark ? '#a1a1aa' : '#71717a' }]}>Email</Text>
+                  <TextInput 
+                    style={[styles.input, { backgroundColor: isDark ? '#18181b' : '#f4f4f5', color: isDark ? '#ffffff' : '#09090b', borderColor: isDark ? '#27272a' : '#e4e4e7', borderWidth: 1 }]} 
+                    placeholder="ops@contractor.in" 
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    placeholderTextColor={isDark ? '#71717a' : undefined}
+                    value={newEmail}
+                    onChangeText={setNewEmail}
+                  />
+                </View>
+              </View>
+              <View style={styles.inputRow}>
+                <View style={[styles.inputGroup, { flex: 1 }]}>
+                  <Text style={[styles.label, { color: isDark ? '#a1a1aa' : '#71717a' }]}>Specialty</Text>
+                  <TextInput 
+                    style={[styles.input, { backgroundColor: isDark ? '#18181b' : '#f4f4f5', color: isDark ? '#ffffff' : '#09090b', borderColor: isDark ? '#27272a' : '#e4e4e7', borderWidth: 1 }]} 
+                    placeholder="Asphalt & Patching" 
+                    placeholderTextColor={isDark ? '#71717a' : undefined}
+                    value={newSpecialty}
+                    onChangeText={setNewSpecialty}
                   />
                 </View>
                 <View style={[styles.inputGroup, { flex: 1 }]}>
                   <Text style={[styles.label, { color: isDark ? '#a1a1aa' : '#71717a' }]}>Assigned Wards</Text>
                   <TextInput 
                     style={[styles.input, { backgroundColor: isDark ? '#18181b' : '#f4f4f5', color: isDark ? '#ffffff' : '#09090b', borderColor: isDark ? '#27272a' : '#e4e4e7', borderWidth: 1 }]} 
-                    placeholder="Ward 2, 3, 6" 
+                    placeholder="Ward 5, Ward 8" 
                     placeholderTextColor={isDark ? '#71717a' : undefined}
+                    value={newWards}
+                    onChangeText={setNewWards}
                   />
                 </View>
-              </View>
-              <View style={styles.inputGroup}>
-                <Text style={[styles.label, { color: isDark ? '#a1a1aa' : '#71717a' }]}>Dispatch Lead Phone</Text>
-                <TextInput 
-                  style={[styles.input, { backgroundColor: isDark ? '#18181b' : '#f4f4f5', color: isDark ? '#ffffff' : '#09090b', borderColor: isDark ? '#27272a' : '#e4e4e7', borderWidth: 1 }]} 
-                  placeholder="+1 (555) 000-0000" 
-                  keyboardType="phone-pad" 
-                  placeholderTextColor={isDark ? '#71717a' : undefined}
-                />
               </View>
               
               <View style={styles.modalActions}>
                 <TouchableOpacity style={[styles.modalCancelBtn, { backgroundColor: isDark ? '#18181b' : '#f4f4f5' }]} onPress={() => setIsModalVisible(false)}>
                   <Text style={[styles.modalCancelText, { color: isDark ? '#ffffff' : '#09090b' }]}>Cancel</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.modalSubmitBtn} onPress={() => setIsModalVisible(false)}>
+                <TouchableOpacity style={styles.modalSubmitBtn} onPress={handleRegisterContractor}>
                   <Text style={styles.modalSubmitText}>Complete Registration</Text>
                 </TouchableOpacity>
               </View>

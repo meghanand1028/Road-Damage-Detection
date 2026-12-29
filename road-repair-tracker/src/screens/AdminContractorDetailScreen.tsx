@@ -15,9 +15,6 @@ export function AdminContractorDetailScreen({ navigation, route }: any) {
   const contractor: ContractorProfile =
     REGISTERED_CONTRACTORS.find(c => c.id === contractorId) || REGISTERED_CONTRACTORS[0];
 
-  const capacityNumber = parseInt(contractor.capacity, 10) || 80;
-  const crewsLabel = `${contractor.activeCrews} of ${contractor.totalCrews} crews deployed in the field`;
-
   return (
     <View style={[styles.container, { paddingTop: insets.top, backgroundColor: isDark ? '#000000' : '#ffffff' }]}>
       <View style={[styles.header, { backgroundColor: isDark ? '#000000' : '#ffffff', borderBottomColor: isDark ? '#18181b' : '#e4e4e7', borderBottomWidth: 1 }]}>
@@ -25,12 +22,12 @@ export function AdminContractorDetailScreen({ navigation, route }: any) {
           <TouchableOpacity onPress={() => navigation.goBack()} style={[styles.backBtn, { backgroundColor: isDark ? '#18181b' : '#f4f4f5' }]}>
             <MaterialIcons name="arrow-back" size={20} color={isDark ? '#ffffff' : '#09090b'} />
           </TouchableOpacity>
-          <View>
+          <View style={{ flexShrink: 1 }}>
             <View style={[styles.titleRow, { flexShrink: 1 }]}>
               <Text style={[styles.headerTitle, { color: isDark ? '#ffffff' : '#09090b', flexShrink: 1 }]} numberOfLines={1}>{contractor.name}</Text>
               <MaterialIcons name="verified" size={16} color={theme.colors.primary} />
             </View>
-            <Text style={[styles.headerSubtitle, { color: isDark ? '#a1a1aa' : '#71717a' }]}>DPW Certified • {contractor.capacity}</Text>
+            <Text style={[styles.headerSubtitle, { color: isDark ? '#a1a1aa' : '#71717a' }]}>Contractor Details</Text>
           </View>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -44,7 +41,7 @@ export function AdminContractorDetailScreen({ navigation, route }: any) {
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* Hero Card */}
+        {/* Contractor Name Card */}
         <View style={[styles.card, { backgroundColor: isDark ? '#000000' : '#ffffff', borderColor: isDark ? '#18181b' : '#e4e4e7', borderWidth: 1 }]}>
           <View style={styles.heroTop}>
             <View style={styles.heroAvatarContainer}>
@@ -55,31 +52,8 @@ export function AdminContractorDetailScreen({ navigation, route }: any) {
                 <MaterialIcons name="verified" size={14} color="#ffffff" />
               </View>
             </View>
-            <View style={styles.heroInfo}>
-              <View style={styles.heroBadges}>
-                <View style={styles.loadBadge}>
-                  <Text style={styles.loadBadgeText}>{contractor.capacity}</Text>
-                </View>
-                <View style={[styles.ratingBadge, { backgroundColor: isDark ? '#18181b' : '#f4f4f5' }]}>
-                  <MaterialIcons name="star" size={12} color={theme.colors.tertiary} />
-                  <Text style={[styles.ratingText, { color: isDark ? '#a1a1aa' : theme.colors.onSurfaceVariant }]}>
-                    {contractor.rating} Rating
-                  </Text>
-                </View>
-              </View>
-              <Text style={[styles.heroTrade, { color: isDark ? '#ffffff' : '#09090b' }]}>{contractor.specialty}</Text>
-              <Text style={[styles.heroLocation, { color: isDark ? '#a1a1aa' : '#71717a' }]}>{contractor.assignedWards}</Text>
-
-              <View style={styles.heroStats}>
-                <View style={styles.heroStatItem}>
-                  <MaterialIcons name="groups" size={14} color={theme.colors.tertiary} />
-                  <Text style={[styles.heroStatText, { color: isDark ? '#a1a1aa' : '#71717a' }]}>{contractor.activeCrews}/{contractor.totalCrews} Crews Active</Text>
-                </View>
-                <View style={styles.heroStatItem}>
-                  <MaterialIcons name="verified-user" size={14} color={theme.colors.primary} />
-                  <Text style={[styles.heroStatText, { color: isDark ? '#a1a1aa' : '#71717a' }]}>{contractor.slaPercent}% SLA</Text>
-                </View>
-              </View>
+            <View style={[styles.heroInfo, { justifyContent: 'center' }]}>
+              <Text style={[styles.heroTrade, { color: isDark ? '#ffffff' : '#09090b', marginTop: 0 }]}>{contractor.name}</Text>
             </View>
           </View>
 
@@ -147,84 +121,6 @@ export function AdminContractorDetailScreen({ navigation, route }: any) {
             <TouchableOpacity onPress={() => Linking.openURL(`mailto:${contractor.email}`).catch(() => {})}>
               <MaterialIcons name="send" size={18} color={theme.colors.primary} />
             </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* Crew Deployment */}
-        <View style={[styles.card, { backgroundColor: isDark ? '#000000' : '#ffffff', borderColor: isDark ? '#18181b' : '#e4e4e7', borderWidth: 1 }]}>
-          <View style={styles.sectionHeader}>
-            <View style={styles.sectionHeaderLeft}>
-              <View style={[styles.sectionIconBox, { backgroundColor: isDark ? '#18181b' : '#f4f4f5' }]}>
-                <MaterialIcons name="commute" size={18} color={theme.colors.primary} />
-              </View>
-              <View>
-                <Text style={[styles.sectionTitle, { color: isDark ? '#ffffff' : '#09090b' }]}>Fleet Allocation</Text>
-                <Text style={[styles.sectionSubtitle, { color: isDark ? '#a1a1aa' : '#71717a' }]}>{crewsLabel}</Text>
-              </View>
-            </View>
-            <Text style={styles.sectionTitlePrimary}>{capacityNumber}%</Text>
-          </View>
-
-          <View style={[styles.progressBar, { backgroundColor: isDark ? '#18181b' : '#e4e4e7' }]}>
-            {Array.from({ length: contractor.totalCrews }).map((_, i) => (
-              <View
-                key={i}
-                style={[
-                  styles.progressFill,
-                  {
-                    width: `${100 / contractor.totalCrews}%`,
-                    backgroundColor: i < contractor.activeCrews
-                      ? theme.colors.primary
-                      : (isDark ? '#27272a' : '#d4d4d8')
-                  }
-                ]}
-              />
-            ))}
-          </View>
-
-          <View style={styles.crewList}>
-            {Array.from({ length: contractor.activeCrews }).map((_, i) => (
-              <View key={i} style={[styles.crewItem, { backgroundColor: isDark ? '#09090b' : '#f4f4f5' }]}>
-                <View style={styles.crewInfo}>
-                  <View style={styles.crewAvatarPrimary}>
-                    <Text style={styles.crewAvatarTextPrimary}>{String.fromCharCode(65 + i)}</Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.crewTitle, { color: isDark ? '#ffffff' : '#09090b' }]}>
-                      {contractor.assignedWards.split('&')[i % 2]?.trim() || `Ward Crew ${i + 1}`}
-                    </Text>
-                    <Text style={[styles.crewDesc, { color: isDark ? '#a1a1aa' : '#71717a' }]}>
-                      {contractor.specialty.split('&')[0]?.trim()} • Crew {String.fromCharCode(65 + i)}
-                    </Text>
-                  </View>
-                </View>
-                <View style={i === 0 ? styles.badgeOnSite : styles.badgeEnRoute}>
-                  <Text style={i === 0 ? styles.badgeOnSiteText : styles.badgeEnRouteText}>
-                    {i === 0 ? 'ON-SITE' : 'EN ROUTE'}
-                  </Text>
-                </View>
-              </View>
-            ))}
-
-            {contractor.activeCrews < contractor.totalCrews && (
-              <View style={[styles.crewItemEmergency, { backgroundColor: isDark ? '#18181b' : '#fef2f2' }]}>
-                <View style={styles.crewInfo}>
-                  <View style={styles.crewAvatarEmergency}>
-                    <Text style={styles.crewAvatarTextEmergency}>SB</Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.crewTitleEmergency}>Standby Crew</Text>
-                    <Text style={[styles.crewDesc, { color: isDark ? '#a1a1aa' : '#71717a' }]}>Depot Yard • Ready for priority dispatch</Text>
-                  </View>
-                </View>
-                <TouchableOpacity
-                  style={styles.deployBtn}
-                  onPress={() => navigation.navigate('AdminEmails', { prefillContractorId: contractor.id })}
-                >
-                  <Text style={styles.deployBtnText}>Deploy</Text>
-                </TouchableOpacity>
-              </View>
-            )}
           </View>
         </View>
 

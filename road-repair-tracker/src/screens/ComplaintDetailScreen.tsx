@@ -15,6 +15,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { theme } from '../../theme';
 import { complaintsStore, Complaint } from '../services/complaintsStore';
 import { useTheme } from '../context/ThemeContext';
+import { ComplaintRoadImage } from '../components/ComplaintRoadImage';
 
 export function ComplaintDetailScreen({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
@@ -138,8 +139,9 @@ export function ComplaintDetailScreen({ navigation, route }: any) {
           </View>
 
           <View style={styles.imageWrapper}>
-            <Image 
-              source={{ uri: complaint.geoTagImage.uri }} 
+            <ComplaintRoadImage
+              uri={complaint.geoTagImage?.uri}
+              category={complaint.category}
               style={styles.defectImage}
             />
             {/* Live Watermark Banner */}
@@ -201,34 +203,17 @@ export function ComplaintDetailScreen({ navigation, route }: any) {
           </TouchableOpacity>
         </View>
 
-        {/* Citizen Field Statement & Suggestions */}
+        {/* Defect Attributes */}
         <View style={[styles.card, { backgroundColor: isDark ? '#0a0e17' : '#ffffff', borderColor: isDark ? '#1e293b' : '#e2e8f0' }]}>
           <View style={styles.cardHeaderRow}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <MaterialIcons name="person-pin" size={18} color={theme.colors.primary} />
-              <Text style={[styles.cardTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>Citizen Statement & Suggestion</Text>
+              <Text style={[styles.cardTitle, { color: isDark ? '#ffffff' : '#0f172a' }]}>Defect Attributes</Text>
             </View>
             <View style={styles.reporterBadge}>
               <Text style={styles.reporterBadgeText}>{complaint.citizen.name}</Text>
             </View>
           </View>
-
-          {complaint.citizenSuggestions ? (
-            <View style={[styles.quoteCard, { backgroundColor: isDark ? '#131d31' : '#f8fafc', borderColor: isDark ? '#1e293b' : '#e2e8f0' }]}>
-              <MaterialIcons name="format-quote" size={24} color={theme.colors.warningAmber} style={{ marginRight: 6 }} />
-              <Text style={styles.quoteContent}>"{complaint.citizenSuggestions}"</Text>
-            </View>
-          ) : null}
-
-          {complaint.suggestionTags && complaint.suggestionTags.length > 0 ? (
-            <View style={styles.tagsContainer}>
-              {complaint.suggestionTags.map((tag, idx) => (
-                <View key={idx} style={styles.tagPill}>
-                  <Text style={styles.tagPillText}>{tag}</Text>
-                </View>
-              ))}
-            </View>
-          ) : null}
 
           <View style={styles.defectTelemetryRow}>
             <View style={styles.telemetryBox}>

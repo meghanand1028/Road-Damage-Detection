@@ -20,20 +20,35 @@ import {
   userSession,
 } from '../services/userSession';
 
+type AccountFilter = 'all' | 'signed_in' | 'user' | 'admin';
+
+function formatPresenceTime(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export function AdminUsersScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { isDark } = useTheme();
-  const [users, setUsers] = useState<RegisteredUserSummary[]>([]);
+  const [accounts, setAccounts] = useState<RegisteredUserSummary[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [activeFilter, setActiveFilter] = useState<AccountFilter>('all');
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadUsers = useCallback(async () => {
+  const loadAccounts = useCallback(async () => {
     try {
       const list = await userSession.fetchUsersForAdmin();
-      setUsers(list);
+      setAccounts(list);
     } catch {
-      setUsers([]);
+      setAccounts([]);
     } finally {
       setIsLoading(false);
       setRefreshing(false);
@@ -41,17 +56,33 @@ export function AdminUsersScreen({ navigation }: any) {
   }, []);
 
   useEffect(() => {
-    loadUsers();
-  }, [loadUsers]);
+    loadAccounts();
+    const unsubscribe = userSession.subscribeAccountsForAdmin((liveList) => {
+      if (liveList.length > 0) {
+        setAccounts(liveList);
+        setIsLoading(false);
+      }
+    });
+    return unsubscribe;
+  }, [loadAccounts]);
 
-  const filtered = users.filter((u) => {
+  const signedInCount = accounts.filter((u) => u.isSignedIn).length;
+  const userPanelCount = accounts.filter((u) => u.role === 'user').length;
+  const adminPanelCount = accounts.filter((u) => u.role === 'admin').length;
+
+  const filtered = accounts.filter((u) => {
+    if (activeFilter === 'signed_in' && !u.isSignedIn) return false;
+    if (activeFilter === 'user' && u.role !== 'user') return false;
+    if (activeFilter === 'admin' && u.role !== 'admin') return false;
+
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
     return (
       u.username.toLowerCase().includes(q) ||
       (u.address || '').toLowerCase().includes(q) ||
       (u.phone || '').toLowerCase().includes(q) ||
-      (u.email || '').toLowerCase().includes(q)
+      (u.email || '').toLowerCase().includes(q) ||
+      u.role.toLowerCase().includes(q)
     );
   });
 
@@ -71,9 +102,11 @@ export function AdminUsersScreen({ navigation }: any) {
           <MaterialIcons name="arrow-back" size={22} color={textPrimary} />
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
-          <Text style={[styles.headerTitle, { color: textPrimary }]}>User Accounts Directory</Text>
-          <Text style={[styles.headerSub, { color: textSecondary }]}>
-            Read-only citizen account overview
+          <Text style={[styles.headerTitle, { color: textPrimary }]} numberOfLines={1}>
+            Active Panels & Accounts
+          </Text>
+          <Text style={[styles.headerSub, { color: textSecondary }]} numberOfLines={1}>
+            Live User Panel & DPW Admin Panel directory
           </Text>
         </View>
         <View style={styles.readOnlyBadge}>
@@ -89,25 +122,76 @@ export function AdminUsersScreen({ navigation }: any) {
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
-              loadUsers();
+              loadAccounts();
             }}
           />
         }
       >
+        {/* Summary Strip */}
+        <View style={styles.summaryRow}>
+          <View style={[styles.summaryTile, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+            <Text style={[styles.summaryNum, { color: '#16a34a' }]}>{signedInCount}</Text>
+            <Text style={[styles.summaryLbl, { color: textSecondary }]}>Signed In</Text>
+          </View>
+          <View style={[styles.summaryTile, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+            <Text style={[styles.summaryNum, { color: theme.colors.primary }]}>{adminPanelCount}</Text>
+            <Text style={[styles.summaryLbl, { color: textSecondary }]}>Admin Panel</Text>
+          </View>
+          <View style={[styles.summaryTile, { backgroundColor: cardBg, borderColor: cardBorder }]}>
+            <Text style={[styles.summaryNum, { color: textPrimary }]}>{userPanelCount}</Text>
+            <Text style={[styles.summaryLbl, { color: textSecondary }]}>User Panel</Text>
+          </View>
+        </View>
+
         {/* Read-only constraint notice */}
         <View style={[styles.noticeCard, { backgroundColor: isDark ? '#18181b' : '#eff6ff', borderColor: isDark ? '#27272a' : '#bfdbfe' }]}>
           <MaterialIcons name="lock-outline" size={18} color={theme.colors.primary} />
           <Text style={[styles.noticeText, { color: isDark ? '#d4d4d8' : '#1e3a8a' }]}>
-            Admins can inspect registered user account information for verification, but cannot edit or modify user profiles.
+            Synced in real time with Firebase Firestore. Shows who is signed into the User Panel and Admin Panel in read-only mode.
           </Text>
         </View>
+
+        {/* Filter Chips */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+          {(
+            [
+              { id: 'all', label: `All (${accounts.length})` },
+              { id: 'signed_in', label: `Signed In (${signedInCount})` },
+              { id: 'user', label: `User Panel (${userPanelCount})` },
+              { id: 'admin', label: `Admin Panel (${adminPanelCount})` },
+            ] as { id: AccountFilter; label: string }[]
+          ).map((f) => {
+            const active = activeFilter === f.id;
+            return (
+              <TouchableOpacity
+                key={f.id}
+                style={[
+                  styles.filterChip,
+                  active && styles.filterChipActive,
+                  !active && { backgroundColor: cardBg, borderColor: cardBorder },
+                ]}
+                onPress={() => setActiveFilter(f.id)}
+              >
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    active && styles.filterChipTextActive,
+                    !active && { color: textSecondary },
+                  ]}
+                >
+                  {f.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
 
         {/* Search */}
         <View style={[styles.searchBox, { backgroundColor: cardBg, borderColor: cardBorder }]}>
           <MaterialIcons name="search" size={20} color={textSecondary} />
           <TextInput
             style={[styles.searchInput, { color: textPrimary }]}
-            placeholder="Search by username, area, phone, or email..."
+            placeholder="Search username, area, phone, email, role..."
             placeholderTextColor={isDark ? '#71717a' : '#9ca3af'}
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -121,57 +205,100 @@ export function AdminUsersScreen({ navigation }: any) {
         ) : filtered.length === 0 ? (
           <View style={[styles.emptyCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
             <MaterialIcons name="group" size={36} color={textSecondary} />
-            <Text style={[styles.emptyTitle, { color: textPrimary }]}>No Registered Users Found</Text>
+            <Text style={[styles.emptyTitle, { color: textPrimary }]}>No Accounts Found</Text>
             <Text style={[styles.emptySub, { color: textSecondary }]}>
-              New user accounts created from the Sign Up screen will appear here in read-only mode.
+              Accounts signed into the Citizen User Panel or DPW Admin Panel will appear here in read-only mode.
             </Text>
           </View>
         ) : (
-          filtered.map((user) => (
-            <View
-              key={user.uid}
-              style={[styles.userCard, { backgroundColor: cardBg, borderColor: cardBorder }]}
-            >
-              <View style={styles.userTopRow}>
-                <Image
-                  source={getProfileAvatarSource(user.gender, user.photoUri)}
-                  style={styles.avatar}
-                />
-                <View style={{ flex: 1 }}>
-                  <View style={styles.userNameRow}>
-                    <Text style={[styles.userName, { color: textPrimary }]}>{user.username}</Text>
-                    <View style={styles.userRoleChip}>
-                      <Text style={styles.userRoleChipText}>USER</Text>
-                    </View>
-                  </View>
-                  {user.age ? (
-                    <Text style={[styles.userMeta, { color: textSecondary }]}>Age: {user.age}</Text>
-                  ) : null}
-                </View>
-              </View>
+          filtered.map((account) => {
+            const isAdmin = account.role === 'admin';
+            const isOnline = Boolean(account.isSignedIn);
+            const activeTime = formatPresenceTime(account.lastSignedInAt || account.lastActiveAt);
 
-              <View style={[styles.infoGrid, { borderTopColor: cardBorder }]}>
-                {user.address ? (
-                  <View style={styles.infoRow}>
-                    <MaterialIcons name="location-on" size={16} color={theme.colors.primary} />
-                    <Text style={[styles.infoText, { color: textPrimary }]}>{user.address}</Text>
+            return (
+              <View
+                key={account.uid}
+                style={[styles.userCard, { backgroundColor: cardBg, borderColor: cardBorder }]}
+              >
+                <View style={styles.userTopRow}>
+                  <Image
+                    source={getProfileAvatarSource(account.gender, account.photoUri)}
+                    style={styles.avatar}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.userNameRow}>
+                      <Text style={[styles.userName, { color: textPrimary }]} numberOfLines={1}>
+                        {account.username}
+                      </Text>
+                      <View
+                        style={[
+                          styles.userRoleChip,
+                          isAdmin && styles.adminRoleChip,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.userRoleChipText,
+                            isAdmin && styles.adminRoleChipText,
+                          ]}
+                        >
+                          {isAdmin ? 'ADMIN PANEL' : 'USER PANEL'}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.presenceRow}>
+                      <View
+                        style={[
+                          styles.presenceDot,
+                          { backgroundColor: isOnline ? '#16a34a' : '#71717a' },
+                        ]}
+                      />
+                      <Text
+                        style={[
+                          styles.presenceText,
+                          { color: isOnline ? '#16a34a' : textSecondary },
+                        ]}
+                      >
+                        {isOnline ? 'Signed In' : 'Signed Out'}
+                        {activeTime ? ` • ${activeTime}` : ''}
+                      </Text>
+                    </View>
+
+                    {account.age ? (
+                      <Text style={[styles.userMeta, { color: textSecondary }]}>
+                        Age: {account.age}
+                      </Text>
+                    ) : null}
                   </View>
-                ) : null}
-                {user.phone ? (
-                  <View style={styles.infoRow}>
-                    <MaterialIcons name="smartphone" size={16} color={textSecondary} />
-                    <Text style={[styles.infoText, { color: textSecondary }]}>{user.phone}</Text>
-                  </View>
-                ) : null}
-                {user.email ? (
-                  <View style={styles.infoRow}>
-                    <MaterialIcons name="mail-outline" size={16} color={textSecondary} />
-                    <Text style={[styles.infoText, { color: textSecondary }]}>{user.email}</Text>
+                </View>
+
+                {(account.address || account.phone || account.email) ? (
+                  <View style={[styles.infoGrid, { borderTopColor: cardBorder }]}>
+                    {account.address ? (
+                      <View style={styles.infoRow}>
+                        <MaterialIcons name="location-on" size={16} color={theme.colors.primary} />
+                        <Text style={[styles.infoText, { color: textPrimary }]}>{account.address}</Text>
+                      </View>
+                    ) : null}
+                    {account.phone ? (
+                      <View style={styles.infoRow}>
+                        <MaterialIcons name="smartphone" size={16} color={textSecondary} />
+                        <Text style={[styles.infoText, { color: textSecondary }]}>{account.phone}</Text>
+                      </View>
+                    ) : null}
+                    {account.email ? (
+                      <View style={styles.infoRow}>
+                        <MaterialIcons name="mail-outline" size={16} color={textSecondary} />
+                        <Text style={[styles.infoText, { color: textSecondary }]}>{account.email}</Text>
+                      </View>
+                    ) : null}
                   </View>
                 ) : null}
               </View>
-            </View>
-          ))
+            );
+          })
         )}
       </ScrollView>
     </View>
@@ -225,6 +352,28 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingBottom: 40,
   },
+  summaryRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  summaryTile: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  summaryNum: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  summaryLbl: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 2,
+  },
   noticeCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -239,30 +388,50 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
   },
+  filterRow: {
+    gap: 8,
+  },
+  filterChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 20,
+    borderWidth: 1,
+  },
+  filterChipActive: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
+  },
+  filterChipText: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  filterChipTextActive: {
+    color: '#ffffff',
+  },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 12,
-    minHeight: 44,
-    borderRadius: 12,
     borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 46,
   },
   searchInput: {
     flex: 1,
     fontFamily: theme.typography.fontFamily,
-    fontSize: 13,
-    paddingVertical: 8,
+    fontSize: 14,
   },
   centerBox: {
-    paddingVertical: 48,
+    paddingVertical: 40,
     alignItems: 'center',
   },
   emptyCard: {
-    alignItems: 'center',
-    padding: 28,
-    borderRadius: 16,
     borderWidth: 1,
+    borderRadius: 16,
+    padding: 28,
+    alignItems: 'center',
     gap: 8,
   },
   emptyTitle: {
@@ -272,14 +441,14 @@ const styles = StyleSheet.create({
   },
   emptySub: {
     fontFamily: theme.typography.fontFamily,
-    fontSize: 12,
+    fontSize: 13,
     textAlign: 'center',
   },
   userCard: {
-    borderRadius: 14,
     borderWidth: 1,
+    borderRadius: 16,
     padding: 14,
-    gap: 12,
+    gap: 10,
   },
   userTopRow: {
     flexDirection: 'row',
@@ -287,31 +456,56 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   avatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: '#e2e8f0',
   },
   userNameRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexWrap: 'wrap',
   },
   userName: {
     fontFamily: theme.typography.fontFamily,
     fontSize: 15,
     fontWeight: '700',
+    flexShrink: 1,
   },
   userRoleChip: {
-    backgroundColor: '#e0f2fe',
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 6,
+    backgroundColor: '#16a34a1a',
   },
   userRoleChipText: {
     fontFamily: theme.typography.fontFamily,
     fontSize: 10,
     fontWeight: '700',
-    color: '#0369a1',
+    color: '#16a34a',
+  },
+  adminRoleChip: {
+    backgroundColor: theme.colors.primary + '1f',
+  },
+  adminRoleChipText: {
+    color: theme.colors.primary,
+  },
+  presenceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+  },
+  presenceDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  presenceText: {
+    fontFamily: theme.typography.fontFamily,
+    fontSize: 12,
+    fontWeight: '600',
   },
   userMeta: {
     fontFamily: theme.typography.fontFamily,
@@ -329,8 +523,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   infoText: {
+    flex: 1,
     fontFamily: theme.typography.fontFamily,
     fontSize: 13,
-    flex: 1,
   },
 });

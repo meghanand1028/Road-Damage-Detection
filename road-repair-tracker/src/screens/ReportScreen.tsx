@@ -21,6 +21,8 @@ import { theme } from '../../theme';
 import { useTheme } from '../context/ThemeContext';
 import { complaintsStore, Complaint } from '../services/complaintsStore';
 import { getProfileAvatarSource, userSession } from '../services/userSession';
+import { ComplaintRoadImage } from '../components/ComplaintRoadImage';
+import { readLocalUriAsBase64 } from '../services/modelAnalysisService';
 import { 
   detectUserLiveLocation, 
   DEFAULT_LIVE_SPOT, 
@@ -301,19 +303,24 @@ export function ReportScreen({ navigation, route }: any) {
 
   const SAMPLE_IMAGES = [
     {
-      uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAHHYKNb7pG3Z3H1fzvp0NVPQhONNs6ra8CqOmnM1T_eRTL8gLcvz28sjSNN1YXY2hK1AeW1bVOW-0SR8zjyoHVSrgq6Red9VZYD0Gh1JWGYkKFnfObfO5dZCX1DE9MIxehySGCi5vzYgc6lGdny31K8KmI4A_7DdllFR2lrtmnzMyeGdYOpa-TghKsn8Oj5XPSz4Jpg4SBuHsp65Jo-xinhmciKcIKjDaunlPTFpkMtiZXqa7AZXwC',
+      uri: 'local:pothole',
       label: 'Center Pothole Void',
       sensor: 'Sony IMX766 • F/1.8 • 1/250s'
     },
     {
-      uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuCEkDUzGA9hWz0SLX-qSbrt_Qtv8cCWDu8P-ADqN1tRWk0XttN9GFySosoEd2_0-hTXpoRwgugSVk3uLuROfTE3b5uInQP40spotBfFeCMCAM_yPVejzU8Va411Rtf9S6JZ0pMT65TjEZo7qZv4Fw21JN4T6_wKPZM5w7Lij3WjILNqXenvRhsMrYgMibOnjl5t9nCTSIeGdI_9zTIMP5pGlwZfrKbLPKeagbDMXKlLiLSvGWeDrbau',
+      uri: 'local:cluster',
       label: 'Rim Damage Cluster',
       sensor: 'Samsung GN2 • F/1.9 • 1/500s'
     },
     {
-      uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuCVRWiKE8SjaWA9pamQH1j8vlPQswLi7Uz1i6f_idxIMg52DhNi3lY7msUOHl7A_zPFQVWFqKVPy5X9DuNCNDOK5zmwYcG5N7YSK9FTXZ0ZoHBe336T_DYdtsHeeUUqz3MyU1mu_Kq-JITRViOmOM3vLAQjtnSQIdAj9yQ3kHoUzA0dbPjnzvFhSPe9NqwcywTSE4SskCI6V1l7ptirtTAUrW_n87HMvQ8tAV2oOrrfUismNKNd7DQo',
+      uri: 'local:manhole',
       label: 'Manhole Displacement',
       sensor: 'Sony IMX890 • F/1.8 • 1/400s'
+    },
+    {
+      uri: 'local:crack',
+      label: 'Longitudinal Crack',
+      sensor: 'Apple Wide • F/2.0 • 1/400s'
     }
   ];
 
@@ -330,12 +337,18 @@ export function ReportScreen({ navigation, route }: any) {
       const result = await ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
         allowsEditing: true,
-        quality: 0.85,
+        quality: 0.35,
+        base64: true,
         exif: true,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        setCustomImageUri(result.assets[0].uri);
+        const asset = result.assets[0];
+        const portableUri =
+          asset.base64 && asset.base64.length <= 450000
+            ? `data:image/jpeg;base64,${asset.base64}`
+            : asset.uri;
+        setCustomImageUri(portableUri);
       }
     } catch (e) {
       Alert.alert('Camera', 'Unable to launch camera on this device.');
@@ -352,12 +365,18 @@ export function ReportScreen({ navigation, route }: any) {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: true,
-        quality: 0.85,
+        quality: 0.35,
+        base64: true,
         exif: true,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        setCustomImageUri(result.assets[0].uri);
+        const asset = result.assets[0];
+        const portableUri =
+          asset.base64 && asset.base64.length <= 450000
+            ? `data:image/jpeg;base64,${asset.base64}`
+            : asset.uri;
+        setCustomImageUri(portableUri);
       }
     } catch (e) {
       Alert.alert('Gallery', 'Unable to browse gallery on this device.');
@@ -402,15 +421,37 @@ export function ReportScreen({ navigation, route }: any) {
     });
   };
 
-  const handleSubmitComplaint = () => {
+  const handleSubmitComplaint = async () => {
     if (isSubmitting) return;
-    
+
+    if (!activeImageUri) {
+      Alert.alert('Road Photo Required', 'Please capture or select a road damage photo before submitting.');
+      return;
+    }
+
     if (!citizenName.trim() || !citizenPhone.trim()) {
       Alert.alert('Missing Details', 'Please provide your name and phone number to submit the complaint.');
       return;
     }
 
     setIsSubmitting(true);
+
+    let storedImageUri = activeImageUri;
+    if (
+      activeImageUri &&
+      !activeImageUri.startsWith('data:') &&
+      !activeImageUri.startsWith('local:') &&
+      !/^https?:\/\//i.test(activeImageUri)
+    ) {
+      try {
+        const b64 = await readLocalUriAsBase64(activeImageUri);
+        if (b64 && b64.length <= 700000) {
+          storedImageUri = `data:image/jpeg;base64,${b64}`;
+        }
+      } catch {
+        // Keep activeImageUri fallback if local conversion fails
+      }
+    }
 
     const randomSuffix = Math.floor(1000 + Math.random() * 9000);
     const newId = `CR-2026-${randomSuffix}`;
@@ -435,7 +476,7 @@ export function ReportScreen({ navigation, route }: any) {
         landmark: currentSpot.landmark
       },
       geoTagImage: {
-        uri: activeImageUri,
+        uri: storedImageUri,
         timestamp: new Date().toLocaleString(),
         cameraSensor: activeSensor,
         watermark: `GPS: ${Math.abs(currentSpot.latitude).toFixed(4)}°${currentSpot.latitude >= 0 ? 'N' : 'S'}, ${Math.abs(currentSpot.longitude).toFixed(4)}°${currentSpot.longitude >= 0 ? 'E' : 'W'} | Alt: ${currentSpot.altitude}m | ${currentSpot.street} | ${new Date().toLocaleDateString()}`
@@ -511,9 +552,10 @@ export function ReportScreen({ navigation, route }: any) {
 
           {/* Image with live Google Geo-Tag Watermark */}
           <View style={styles.imageViewerContainer}>
-            <Image 
-              source={{ uri: activeImageUri }} 
-              style={styles.geoTaggedPhoto} 
+            <ComplaintRoadImage
+              uri={activeImageUri}
+              category={selectedCategory}
+              style={styles.geoTaggedPhoto}
             />
 
             {/* Google Watermark overlay */}
@@ -575,7 +617,7 @@ export function ReportScreen({ navigation, route }: any) {
                     setSelectedImageIndex(idx);
                   }}
                 >
-                  <Image source={{ uri: img.uri }} style={styles.thumbImg} />
+                  <ComplaintRoadImage uri={img.uri} category={selectedCategory} style={styles.thumbImg} />
                   <Text style={[styles.thumbLabel, isDark && { color: '#a1a1aa' }]} numberOfLines={1}>{img.label}</Text>
                 </TouchableOpacity>
               ))}

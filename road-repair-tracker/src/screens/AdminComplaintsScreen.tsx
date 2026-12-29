@@ -15,6 +15,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { theme } from '../../theme';
 import { useTheme } from '../context/ThemeContext';
 import { complaintsStore, Complaint } from '../services/complaintsStore';
+import { ComplaintRoadImage } from '../components/ComplaintRoadImage';
 
 export function AdminComplaintsScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
@@ -230,7 +231,7 @@ export function AdminComplaintsScreen({ navigation }: any) {
                 <View style={styles.visualsRow}>
                   {/* Geo-Tagged Image with Watermark */}
                   <View style={styles.geoImageContainer}>
-                    <Image source={{ uri: complaint.geoTagImage.uri }} style={styles.geoImage} />
+                    <ComplaintRoadImage uri={complaint.geoTagImage?.uri} category={complaint.category} style={styles.geoImage} />
                     <View style={styles.geoTagOverlay}>
                       <View style={styles.geoTagHeader}>
                         <MaterialIcons name="photo-camera" size={12} color="#ffffff" />
@@ -314,26 +315,6 @@ export function AdminComplaintsScreen({ navigation }: any) {
                   </View>
                 </View>
 
-                {/* Citizen Suggestions & Feedback */}
-                <View style={[styles.suggestionBox, isDark && { backgroundColor: '#18181b', borderColor: '#27272a' }]}>
-                  <View style={styles.suggestionTitleRow}>
-                    <MaterialIcons name="lightbulb" size={16} color={theme.colors.warningAmber} />
-                    <Text style={[styles.suggestionTitle, { color: isDark ? '#fbbf24' : theme.colors.onSurface }]}>Citizen's Remedial Suggestion:</Text>
-                  </View>
-                  <Text style={[styles.suggestionText, { color: isDark ? '#ffffff' : '#09090b' }]}>
-                    "{complaint.citizenSuggestions}"
-                  </Text>
-                  {complaint.suggestionTags && complaint.suggestionTags.length > 0 && (
-                    <View style={styles.suggestionTagsRow}>
-                      {complaint.suggestionTags.map((tag, idx) => (
-                        <View key={idx} style={[styles.tagBadge, isDark && { backgroundColor: '#27272a', borderColor: '#3f3f46' }]}>
-                          <Text style={[styles.tagBadgeText, isDark && { color: '#a1a1aa' }]}>{tag}</Text>
-                        </View>
-                      ))}
-                    </View>
-                  )}
-                </View>
-
                 {/* Project Defect Attributes */}
                 <View style={[styles.attributesStrip, isDark && { backgroundColor: '#18181b' }]}>
                   <View style={styles.attributeItem}>
@@ -376,16 +357,16 @@ export function AdminComplaintsScreen({ navigation }: any) {
                     <TouchableOpacity 
                       style={[styles.actionBtn, { backgroundColor: theme.colors.primaryContainer }]}
                       onPress={() => {
-                        handleStatusChange(complaint.id, 'assigned', 'RoadWorks Muni Crew #4');
-                        Alert.alert('Contractor Dispatched', `Work order issued to RoadWorks Muni Crew #4 for complaint ${complaint.id}.`);
+                        handleStatusChange(complaint.id, 'in-progress');
+                        Alert.alert('Status Updated', `Complaint ${complaint.id} marked as In Progress.`);
                       }}
                     >
-                      <MaterialIcons name="send" size={16} color={theme.colors.onPrimary} />
-                      <Text style={styles.actionBtnTextPrimary}>Dispatch Contractor</Text>
+                      <MaterialIcons name="engineering" size={16} color={theme.colors.onPrimary} />
+                      <Text style={styles.actionBtnTextPrimary}>Mark In Progress</Text>
                     </TouchableOpacity>
                   )}
 
-                  {complaint.status === 'assigned' && (
+                  {(complaint.status === 'assigned' || complaint.status === 'in-progress') && (
                     <TouchableOpacity 
                       style={[styles.actionBtn, { backgroundColor: theme.colors.tertiary }]}
                       onPress={() => {

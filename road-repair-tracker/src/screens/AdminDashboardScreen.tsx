@@ -6,6 +6,7 @@ import { theme } from '../../theme';
 import { useTheme } from '../context/ThemeContext';
 import { complaintsStore, Complaint } from '../services/complaintsStore';
 import { userSession } from '../services/userSession';
+import { ComplaintRoadImage } from '../components/ComplaintRoadImage';
 
 export function AdminDashboardScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
@@ -25,16 +26,6 @@ export function AdminDashboardScreen({ navigation }: any) {
   const newCount = complaints.filter(c => c.status === 'new').length;
   const activeCount = complaints.filter(c => c.status === 'assigned' || c.status === 'in-progress').length;
   const resolvedCount = complaints.filter(c => c.status === 'resolved').length;
-  const criticalCount = complaints.filter(c => c.severity === 'Critical').length;
-
-  const potholesCount = complaints.filter(c => c.category === 'Pothole').length;
-  const cracksCount = complaints.filter(c => c.category === 'Deep Crack').length;
-  const manholeCount = complaints.filter(c => c.category === 'Manhole Defect' || c.category === 'Sinkhole').length;
-
-  const potholesPct = Math.round((potholesCount / (totalCount || 1)) * 100);
-  const cracksPct = Math.round((cracksCount / (totalCount || 1)) * 100);
-  const manholePct = Math.round((manholeCount / (totalCount || 1)) * 100);
-  const resolvedPct = Math.round((resolvedCount / (totalCount || 1)) * 100);
 
   const FILTERS = ['All', 'Critical', 'New', 'Assigned'];
 
@@ -115,10 +106,6 @@ export function AdminDashboardScreen({ navigation }: any) {
             <View style={styles.dateBadge}>
               <MaterialIcons name="calendar-today" size={14} color={theme.colors.primary} />
               <Text style={styles.dateText}>Today, {new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</Text>
-            </View>
-            <View style={styles.syncStatus}>
-              <MaterialIcons name="sync" size={14} color={theme.colors.tertiary} />
-              <Text style={styles.syncText}>Live Dispatch Sync</Text>
             </View>
           </View>
           <View style={[styles.searchContainer, { backgroundColor: isDark ? '#18181b' : '#f4f4f5', borderColor: isDark ? '#27272a' : '#e4e4e7' }]}>
@@ -227,42 +214,6 @@ export function AdminDashboardScreen({ navigation }: any) {
           </View>
         </View>
 
-        {/* Citizen Complaints Stream */}
-        <TouchableOpacity 
-          style={[styles.aiHealthCard, { backgroundColor: isDark ? '#000000' : '#ffffff', borderColor: isDark ? '#18181b' : '#e4e4e7' }]}
-          onPress={() => navigation.navigate('AdminComplaints')}
-          activeOpacity={0.9}
-        >
-          <View style={styles.aiHealthHeader}>
-            <View style={styles.aiHealthLeft}>
-              <View style={[styles.aiHealthIcon, { backgroundColor: theme.colors.primaryFixed }]}>
-                <MaterialIcons name="feedback" size={20} color={theme.colors.primary} />
-              </View>
-              <View>
-                <Text style={[styles.aiHealthTitle, { color: isDark ? '#ffffff' : '#09090b' }]}>Citizen Complaints & Suggestions</Text>
-                <Text style={[styles.aiHealthSub, { color: isDark ? '#a1a1aa' : '#52525b' }]}>100% Geo-Tagged • Google Maps GPS Verified</Text>
-              </View>
-            </View>
-            <View style={[styles.aiHealthBadge, { backgroundColor: theme.colors.errorContainer }]}>
-              <Text style={[styles.aiHealthBadgeText, { color: theme.colors.onErrorContainer }]}>{newCount} New Reports</Text>
-            </View>
-          </View>
-          
-          <View style={styles.aiHealthBar}>
-            <View style={[styles.aiHealthSegment, { flex: Math.max(1, potholesPct), backgroundColor: theme.colors.error }]} />
-            <View style={[styles.aiHealthSegment, { flex: Math.max(1, cracksPct), backgroundColor: theme.colors.warningAmber }]} />
-            <View style={[styles.aiHealthSegment, { flex: Math.max(1, manholePct), backgroundColor: theme.colors.primary }]} />
-            <View style={[styles.aiHealthSegment, { flex: Math.max(1, resolvedPct), backgroundColor: theme.colors.tertiary }]} />
-          </View>
-
-          <View style={styles.aiHealthLegend}>
-            <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: theme.colors.error }]} /><Text style={[styles.legendText, { color: isDark ? '#a1a1aa' : '#52525b' }]}>Potholes {potholesPct}%</Text></View>
-            <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: theme.colors.warningAmber }]} /><Text style={[styles.legendText, { color: isDark ? '#a1a1aa' : '#52525b' }]}>Cracks {cracksPct}%</Text></View>
-            <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: theme.colors.primary }]} /><Text style={[styles.legendText, { color: isDark ? '#a1a1aa' : '#52525b' }]}>Manhole {manholePct}%</Text></View>
-            <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: theme.colors.tertiary }]} /><Text style={[styles.legendText, { color: isDark ? '#a1a1aa' : '#52525b' }]}>Resolved {resolvedPct}%</Text></View>
-          </View>
-        </TouchableOpacity>
-
         {/* Urgent Queue */}
         <View style={styles.sectionHeader}>
           <View style={styles.sectionHeaderLeft}>
@@ -299,6 +250,13 @@ export function AdminDashboardScreen({ navigation }: any) {
         <View style={styles.queueContainer}>
           {complaints
             .filter(item => {
+              const q = searchQuery.trim().toLowerCase();
+              const matchesSearch = !q ||
+                item.id.toLowerCase().includes(q) ||
+                item.title.toLowerCase().includes(q) ||
+                item.location.street.toLowerCase().includes(q) ||
+                item.location.ward.toLowerCase().includes(q);
+              if (!matchesSearch) return false;
               if (activeFilter === 'Critical') return item.severity === 'Critical';
               if (activeFilter === 'New') return item.status === 'new';
               if (activeFilter === 'Assigned') return item.status === 'assigned' || item.status === 'in-progress';
@@ -313,7 +271,11 @@ export function AdminDashboardScreen({ navigation }: any) {
               >
                 <View style={styles.queueCardTop}>
                   <View style={styles.queueCardImageContainer}>
-                    <Image source={{ uri: item.geoTagImage.uri }} style={styles.queueCardImage} />
+                    <ComplaintRoadImage
+                      uri={item.geoTagImage?.uri}
+                      category={item.category}
+                      style={styles.queueCardImage}
+                    />
                     <View style={styles.confBadge}>
                       <MaterialIcons name="satellite-alt" size={10} color="#34d399" />
                       <Text style={styles.confBadgeText}>GEO-TAG</Text>
@@ -340,14 +302,6 @@ export function AdminDashboardScreen({ navigation }: any) {
                     </View>
                   </View>
                 </View>
-
-                {item.citizenSuggestions ? (
-                  <View style={[styles.adminQueueSuggestionBox, isDark && { backgroundColor: '#18181b', borderColor: '#27272a' }]}>
-                    <Text style={[styles.adminQueueSuggestionText, isDark && { color: '#fbbf24' }]} numberOfLines={2}>
-                      💡 Citizen Suggestion: "{item.citizenSuggestions}"
-                    </Text>
-                  </View>
-                ) : null}
 
                 <View style={styles.queueCardTags}>
                   <View style={[styles.tag, { backgroundColor: theme.colors.primaryFixed }]}>

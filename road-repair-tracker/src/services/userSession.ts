@@ -14,9 +14,11 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   where,
 } from 'firebase/firestore';
 import { auth, db } from './firebase';
@@ -51,6 +53,11 @@ export interface RegisteredUserSummary {
   email?: string;
   gender: ProfileGender;
   photoUri?: string;
+  role: UserRole;
+  isSignedIn?: boolean;
+  activePanel?: UserRole | null;
+  lastSignedInAt?: string;
+  lastActiveAt?: string;
   registeredAt: string;
 }
 
@@ -85,7 +92,30 @@ interface DirectoryEntry {
   gender: ProfileGender;
   photoUri?: string;
   role: UserRole;
+  isSignedIn?: boolean;
+  activePanel?: UserRole | null;
+  lastSignedInAt?: string;
   registeredAt: string;
+}
+
+function stripUndefined<T extends Record<string, any>>(obj: T): Record<string, any> {
+  const clean: Record<string, any> = {};
+  Object.keys(obj).forEach((k) => {
+    if (obj[k] !== undefined) {
+      clean[k] = obj[k];
+    }
+  });
+  return clean;
+}
+
+function toIsoString(val: unknown): string | undefined {
+  if (!val) return undefined;
+  if (typeof val === 'string') return val;
+  if (val instanceof Timestamp) return val.toDate().toISOString();
+  if (typeof (val as { toDate?: () => Date }).toDate === 'function') {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  return undefined;
 }
 
 const SESSION_STORAGE_KEY = '@civicroad_citizen_session';
@@ -332,6 +362,17 @@ export const userSession = {
           if (freshToken && freshToken !== parsed.token) {
             await AsyncStorage.setItem(TOKEN_STORAGE_KEY, freshToken).catch(() => {});
           }
+          if (parsed.uid) {
+            setDoc(
+              doc(db, USERS_COL, parsed.uid),
+              {
+                isSignedIn: true,
+                activePanel: parsed.role,
+                lastActiveAt: serverTimestamp(),
+              },
+              { merge: true }
+            ).catch(() => {});
+          }
           notifyListeners();
         }
       }
@@ -413,6 +454,7 @@ export const userSession = {
     const registeredAt = new Date().toISOString();
     const uid = credential.user.uid;
 
+    const nowIso = new Date().toISOString();
     const directoryEntry: DirectoryEntry = {
       uid,
       username,
@@ -426,6 +468,9 @@ export const userSession = {
       gender,
       photoUri: payload.photoUri,
       role,
+      isSignedIn: true,
+      activePanel: role,
+      lastSignedInAt: nowIso,
       registeredAt,
     };
 
@@ -452,11 +497,11 @@ export const userSession = {
 
     setDoc(
       doc(db, USERS_COL, uid),
-      {
+      stripUndefined({
         ...directoryEntry,
         createdAt: registeredAt,
         lastActiveAt: serverTimestamp(),
-      },
+      }),
       { merge: true }
     ).catch(() => {});
 
@@ -524,7 +569,8 @@ export const userSession = {
       registeredAt,
     };
 
-    await saveDirectoryEntry({
+    const nowIso = new Date().toISOString();
+    const entry: DirectoryEntry = {
       uid,
       username,
       usernameLower: username.toLowerCase(),
@@ -537,13 +583,20 @@ export const userSession = {
       gender,
       photoUri: session.photoUri,
       role: payload.role,
+      isSignedIn: true,
+      activePanel: payload.role,
+      lastSignedInAt: nowIso,
       registeredAt,
-    });
+    };
+    await saveDirectoryEntry(entry);
     await persistSession(session);
 
     setDoc(
       doc(db, USERS_COL, uid),
-      { lastActiveAt: serverTimestamp() },
+      stripUndefined({
+        ...entry,
+        lastActiveAt: serverTimestamp(),
+      }),
       { merge: true }
     ).catch(() => {});
 
@@ -597,6 +650,7 @@ export const userSession = {
       existingProfile?.photoUri || profileOverrides?.photoUri || user.photoURL || undefined;
     const registeredAt = existingProfile?.registeredAt || new Date().toISOString();
 
+    const nowIso = new Date().toISOString();
     const directoryEntry: DirectoryEntry = {
       uid,
       username,
@@ -610,6 +664,9 @@ export const userSession = {
       gender,
       photoUri,
       role,
+      isSignedIn: true,
+      activePanel: role,
+      lastSignedInAt: nowIso,
       registeredAt,
     };
 
@@ -636,11 +693,11 @@ export const userSession = {
 
     setDoc(
       doc(db, USERS_COL, uid),
-      {
+      stripUndefined({
         ...directoryEntry,
         createdAt: registeredAt,
         lastActiveAt: serverTimestamp(),
-      },
+      }),
       { merge: true }
     ).catch(() => {});
 
@@ -666,38 +723,42 @@ export const userSession = {
   },
 
   /**
-   * Read-only list of registered User accounts for DPW Admin inspection.
-   * Admins can view user account details but cannot modify or delete them.
+   * Read-only directory of registered Admin & User accounts with live sign-in status.
+   * Admins can view account details and panel presence but cannot modify or delete users.
    */
   async fetchUsersForAdmin(): Promise<RegisteredUserSummary[]> {
     if (currentSession?.role !== 'admin') {
-      throw new Error('Unauthorized: Only DPW Admins can view user account directory.');
+      throw new Error('Unauthorized: Only DPW Admins can view account directory.');
     }
 
     const byUid = new Map<string, RegisteredUserSummary>();
 
     try {
-      const q = query(collection(db, USERS_COL), where('role', '==', 'user'));
-      const snap = await getDocs(q);
+      const snap = await getDocs(collection(db, USERS_COL));
       snap.docs.forEach((d) => {
-        const data = d.data() as DirectoryEntry;
+        const data = d.data() as Record<string, any>;
         byUid.set(d.id, {
           uid: data.uid || d.id,
-          username: data.username,
+          username: data.username || data.email || 'Account',
           age: data.age,
           address: data.address,
           phone: data.phone || '',
           email: data.email,
           gender: data.gender || 'men',
           photoUri: data.photoUri,
-          registeredAt: data.registeredAt || '',
+          role: (data.role as UserRole) || 'user',
+          isSignedIn: Boolean(data.isSignedIn),
+          activePanel: data.activePanel ?? (data.isSignedIn ? (data.role || 'user') : null),
+          lastSignedInAt: toIsoString(data.lastSignedInAt),
+          lastActiveAt: toIsoString(data.lastActiveAt),
+          registeredAt: toIsoString(data.registeredAt) || '',
         });
       });
     } catch {
       // Fall back to local directory
     }
 
-    const localUsers = (await readDirectory()).filter((u) => u.role === 'user');
+    const localUsers = await readDirectory();
     localUsers.forEach((u) => {
       if (!byUid.has(u.uid)) {
         byUid.set(u.uid, {
@@ -709,13 +770,64 @@ export const userSession = {
           email: u.email,
           gender: u.gender || 'men',
           photoUri: u.photoUri,
+          role: u.role || 'user',
+          isSignedIn: Boolean(u.isSignedIn),
+          activePanel: u.activePanel ?? null,
+          lastSignedInAt: u.lastSignedInAt,
           registeredAt: u.registeredAt || '',
         });
       }
     });
 
-    return Array.from(byUid.values()).sort((a, b) =>
-      b.registeredAt.localeCompare(a.registeredAt)
+    return Array.from(byUid.values()).sort((a, b) => {
+      const activeDiff = Number(Boolean(b.isSignedIn)) - Number(Boolean(a.isSignedIn));
+      if (activeDiff !== 0) return activeDiff;
+      return (b.lastSignedInAt || b.registeredAt).localeCompare(
+        a.lastSignedInAt || a.registeredAt
+      );
+    });
+  },
+
+  subscribeAccountsForAdmin(
+    callback: (accounts: RegisteredUserSummary[]) => void
+  ): () => void {
+    if (currentSession?.role !== 'admin') {
+      return () => {};
+    }
+    return onSnapshot(
+      collection(db, USERS_COL),
+      (snap) => {
+        const list: RegisteredUserSummary[] = snap.docs.map((d) => {
+          const data = d.data() as Record<string, any>;
+          return {
+            uid: data.uid || d.id,
+            username: data.username || data.email || 'Account',
+            age: data.age,
+            address: data.address,
+            phone: data.phone || '',
+            email: data.email,
+            gender: data.gender || 'men',
+            photoUri: data.photoUri,
+            role: (data.role as UserRole) || 'user',
+            isSignedIn: Boolean(data.isSignedIn),
+            activePanel: data.activePanel ?? (data.isSignedIn ? (data.role || 'user') : null),
+            lastSignedInAt: toIsoString(data.lastSignedInAt),
+            lastActiveAt: toIsoString(data.lastActiveAt),
+            registeredAt: toIsoString(data.registeredAt) || '',
+          };
+        });
+        list.sort((a, b) => {
+          const activeDiff = Number(Boolean(b.isSignedIn)) - Number(Boolean(a.isSignedIn));
+          if (activeDiff !== 0) return activeDiff;
+          return (b.lastSignedInAt || b.registeredAt).localeCompare(
+            a.lastSignedInAt || a.registeredAt
+          );
+        });
+        callback(list);
+      },
+      () => {
+        // Ignore live snapshot permission/offline error; caller can fall back to fetchUsersForAdmin
+      }
     );
   },
 
@@ -745,8 +857,21 @@ export const userSession = {
     }
   },
 
-  /** Signs out from Firebase Auth and clears stored JWT token and session. */
+  /** Signs out from Firebase Auth, marks signed-out in Firestore, and clears stored JWT token. */
   async signOut(): Promise<void> {
+    const uid = currentSession?.uid;
+    if (uid) {
+      await setDoc(
+        doc(db, USERS_COL, uid),
+        {
+          isSignedIn: false,
+          activePanel: null,
+          lastSignedOutAt: new Date().toISOString(),
+          lastActiveAt: serverTimestamp(),
+        },
+        { merge: true }
+      ).catch(() => {});
+    }
     await firebaseSignOut(auth).catch(() => {});
     currentSession = null;
     notifyListeners();

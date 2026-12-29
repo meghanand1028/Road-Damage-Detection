@@ -15,6 +15,7 @@ import { theme } from '../../theme';
 import { useTheme } from '../context/ThemeContext';
 import { complaintsStore, Complaint } from '../services/complaintsStore';
 import { CitizenSession, getProfileAvatarSource, userSession } from '../services/userSession';
+import { ComplaintRoadImage } from '../components/ComplaintRoadImage';
 
 export function HomeScreen({ navigation }: any) {
   const { isDark } = useTheme();
@@ -235,7 +236,7 @@ export function HomeScreen({ navigation }: any) {
                   <View style={styles.complaintCardTop}>
                     {/* Geo-Tagged Image Thumbnail */}
                     <View style={styles.thumbBox}>
-                      <Image source={{ uri: item.geoTagImage.uri }} style={styles.thumbImg} />
+                      <ComplaintRoadImage uri={item.geoTagImage?.uri} category={item.category} style={styles.thumbImg} />
                       <View style={styles.geoTagBadge}>
                         <MaterialIcons name="satellite-alt" size={10} color="#34d399" />
                         <Text style={styles.geoTagText}>GEO-TAG</Text>
@@ -266,16 +267,6 @@ export function HomeScreen({ navigation }: any) {
                       <Text style={[styles.dateText, { color: isDark ? '#64748b' : '#94a3b8' }]}>{item.date}</Text>
                     </View>
                   </View>
-
-                  {/* Citizen's Suggestion if present */}
-                  {item.citizenSuggestions ? (
-                    <View style={[styles.suggestionHighlight, isDark && { backgroundColor: '#1e293b' }]}>
-                      <MaterialIcons name="lightbulb" size={13} color={theme.colors.warningAmber} />
-                      <Text style={[styles.suggestionText, { color: isDark ? '#f8fafc' : theme.colors.onSurface }]} numberOfLines={1}>
-                        "{item.citizenSuggestions}"
-                      </Text>
-                    </View>
-                  ) : null}
 
                   {/* Card Bottom: Spot coords and track link */}
                   <View style={[styles.cardBottomRow, isDark && { borderTopColor: '#1e293b' }]}>

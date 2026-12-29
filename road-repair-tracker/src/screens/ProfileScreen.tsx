@@ -17,6 +17,7 @@ import { useTheme } from '../context/ThemeContext';
 import { HamburgerMenu } from '../components/HamburgerMenu';
 import { complaintsStore, Complaint } from '../services/complaintsStore';
 import { CitizenSession, getProfileAvatarSource, userSession } from '../services/userSession';
+import { ComplaintRoadImage } from '../components/ComplaintRoadImage';
 
 export function ProfileScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
@@ -318,7 +319,7 @@ export function ProfileScreen({ navigation }: any) {
                   <View style={styles.complaintCardTop}>
                     {/* Geo-Tagged Image Thumbnail */}
                     <View style={styles.thumbWrapper}>
-                      <Image source={{ uri: item.geoTagImage.uri }} style={styles.thumbImage} />
+                      <ComplaintRoadImage uri={item.geoTagImage?.uri} category={item.category} style={styles.thumbImage} />
                       <View style={styles.thumbGpsBadge}>
                         <MaterialIcons name="satellite-alt" size={10} color="#34d399" />
                         <Text style={styles.thumbGpsText}>GEO-TAG</Text>
@@ -349,16 +350,6 @@ export function ProfileScreen({ navigation }: any) {
                       <Text style={[styles.dateText, { color: isDark ? '#a1a1aa' : '#71717a' }]}>{item.date}</Text>
                     </View>
                   </View>
-
-                  {/* Citizen Suggestion Snippet */}
-                  {item.citizenSuggestions ? (
-                    <View style={[styles.suggestionSnippet, isDark && { backgroundColor: '#18181b' }]}>
-                      <MaterialIcons name="lightbulb" size={14} color={theme.colors.warningAmber} />
-                      <Text style={[styles.suggestionSnippetText, isDark && { color: '#fbbf24' }]} numberOfLines={1}>
-                        "{item.citizenSuggestions}"
-                      </Text>
-                    </View>
-                  ) : null}
 
                   {/* Footer with GPS coords and View action */}
                   <View style={[styles.complaintCardFooter, isDark && { borderTopColor: '#18181b' }]}>

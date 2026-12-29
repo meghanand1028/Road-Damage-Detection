@@ -16,6 +16,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { complaintsStore, Complaint } from '../services/complaintsStore';
 import { CitizenSession, getProfileAvatarSource, userSession } from '../services/userSession';
 import { useTheme } from '../context/ThemeContext';
+import { ComplaintRoadImage } from '../components/ComplaintRoadImage';
 
 export function MyReportsScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
@@ -297,7 +298,7 @@ export function MyReportsScreen({ navigation }: any) {
 
                     {/* Geo-Tagged Image Thumbnail */}
                     <View style={styles.cardImageContainer}>
-                      <Image source={{ uri: item.geoTagImage.uri }} style={styles.cardImage} />
+                      <ComplaintRoadImage uri={item.geoTagImage?.uri} category={item.category} style={styles.cardImage} />
                       <View style={styles.cardGeoTagBadge}>
                         <MaterialIcons name="satellite-alt" size={9} color="#34d399" />
                         <Text style={styles.cardGeoTagText}>GEO-TAG</Text>
@@ -307,16 +308,6 @@ export function MyReportsScreen({ navigation }: any) {
                       </View>
                     </View>
                   </View>
-
-                  {/* Citizen's Suggestion if present */}
-                  {item.citizenSuggestions ? (
-                    <View style={[styles.suggestionHighlight, isDark && { backgroundColor: '#18181b' }]}>
-                      <MaterialIcons name="lightbulb" size={13} color={theme.colors.warningAmber} />
-                      <Text style={[styles.suggestionText, isDark && { color: '#fbbf24' }]} numberOfLines={1}>
-                        "{item.citizenSuggestions}"
-                      </Text>
-                    </View>
-                  ) : null}
 
                   {/* Live Status Stage Pill */}
                   <View style={[styles.statusBannerRow, { backgroundColor: statusColor + '12' }]}>

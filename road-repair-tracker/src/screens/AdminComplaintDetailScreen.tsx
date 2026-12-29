@@ -14,12 +14,12 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { theme } from '../../theme';
 import { useTheme } from '../context/ThemeContext';
 import { complaintsStore, Complaint } from '../services/complaintsStore';
+import { ComplaintRoadImage } from '../components/ComplaintRoadImage';
 
 export function AdminComplaintDetailScreen({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
   const { isDark } = useTheme();
   const [showYoloBoxes, setShowYoloBoxes] = useState(true);
-  const [selectedContractor, setSelectedContractor] = useState('RoadWorks Muni Crew #4');
   const [adminMapMode, setAdminMapMode] = useState<'satellite' | 'street'>('satellite');
 
   const routeComplaintId = route?.params?.complaintId;
@@ -49,12 +49,12 @@ export function AdminComplaintDetailScreen({ navigation, route }: any) {
   }
 
   const handleUpdateStatus = (newStatus: Complaint['status']) => {
-    const contractor = newStatus === 'assigned' || newStatus === 'in-progress' ? selectedContractor : undefined;
-    complaintsStore.updateComplaintStatus(complaint.id, newStatus, contractor);
+    complaintsStore.updateComplaintStatus(complaint.id, newStatus);
     
     let statusMsg = '';
     if (newStatus === 'under-review') statusMsg = 'Marked Under Review';
-    else if (newStatus === 'assigned') statusMsg = `Dispatched to ${selectedContractor}`;
+    else if (newStatus === 'in-progress') statusMsg = 'Marked In Progress';
+    else if (newStatus === 'assigned') statusMsg = 'Marked Assigned';
     else if (newStatus === 'resolved') statusMsg = 'Marked Resolved';
 
     Alert.alert('Status Updated', `Complaint ${complaint.id} is now ${statusMsg}. Updated across citizen and admin planes.`);
@@ -144,13 +144,13 @@ export function AdminComplaintDetailScreen({ navigation, route }: any) {
               style={[
                 styles.statusBtn, 
                 { backgroundColor: isDark ? '#18181b' : '#f4f4f5', borderColor: isDark ? '#27272a' : '#e4e4e7' },
-                complaint.status === 'assigned' && styles.statusBtnActive
+                (complaint.status === 'in-progress' || complaint.status === 'assigned') && styles.statusBtnActive
               ]}
-              onPress={() => handleUpdateStatus('assigned')}
+              onPress={() => handleUpdateStatus('in-progress')}
             >
-              <MaterialIcons name="engineering" size={14} color={complaint.status === 'assigned' ? '#ffffff' : theme.colors.primary} />
-              <Text style={[styles.statusBtnText, { color: isDark ? '#ffffff' : '#09090b' }, complaint.status === 'assigned' && styles.statusBtnTextActive]}>
-                Dispatch
+              <MaterialIcons name="engineering" size={14} color={(complaint.status === 'in-progress' || complaint.status === 'assigned') ? '#ffffff' : theme.colors.primary} />
+              <Text style={[styles.statusBtnText, { color: isDark ? '#ffffff' : '#09090b' }, (complaint.status === 'in-progress' || complaint.status === 'assigned') && styles.statusBtnTextActive]}>
+                In Progress
               </Text>
             </TouchableOpacity>
 
@@ -214,8 +214,9 @@ export function AdminComplaintDetailScreen({ navigation, route }: any) {
           </View>
 
           <View style={styles.viewport}>
-            <Image 
-              source={{ uri: complaint.geoTagImage.uri }} 
+            <ComplaintRoadImage
+              uri={complaint.geoTagImage?.uri}
+              category={complaint.category}
               style={styles.viewportImg}
             />
             {/* Google Geo-Tag watermark */}
@@ -373,78 +374,6 @@ export function AdminComplaintDetailScreen({ navigation, route }: any) {
             </TouchableOpacity>
           </View>
 
-          {complaint.citizenSuggestions ? (
-            <View style={[styles.suggestionHighlight, { backgroundColor: isDark ? '#1c1917' : '#fffbeb' }]}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 4 }}>
-                <MaterialIcons name="lightbulb" size={16} color={theme.colors.warningAmber} />
-                <Text style={[styles.suggestionHighlightTitle, { color: isDark ? '#fde68a' : '#92400e' }]}>Citizen's Remedial Proposal:</Text>
-              </View>
-              <Text style={[styles.suggestionHighlightText, { color: isDark ? '#fef3c7' : '#78350f' }]}>
-                "{complaint.citizenSuggestions}"
-              </Text>
-              {complaint.suggestionTags && complaint.suggestionTags.length > 0 ? (
-                <View style={styles.tagsRow}>
-                  {complaint.suggestionTags.map((t, idx) => (
-                    <View key={idx} style={[styles.hazardTag, { backgroundColor: isDark ? '#292524' : '#fef3c7' }]}>
-                      <Text style={[styles.hazardTagText, { color: isDark ? '#fde68a' : '#92400e' }]}>{t}</Text>
-                    </View>
-                  ))}
-                </View>
-              ) : null}
-            </View>
-          ) : null}
-        </View>
-
-        {/* Contractor Dispatch Selector */}
-        <View style={[styles.card, { backgroundColor: isDark ? '#000000' : '#ffffff', borderColor: isDark ? '#18181b' : '#e4e4e7' }]}>
-          <View style={styles.cardHeaderTitleRow}>
-            <MaterialIcons name="engineering" size={20} color={theme.colors.primary} />
-            <Text style={[styles.cardTitle, { color: isDark ? '#ffffff' : '#09090b' }]}>Contractor Dispatch Selection</Text>
-          </View>
-          
-          {[
-            { id: 'RoadWorks Muni Crew #4', dist: '1.2 km', eta: '20m ETA', rating: '4.9', tag: 'BEST FIT' },
-            { id: 'Apex Paving Corp', dist: '3.8 km', eta: '45m ETA', rating: '4.8', tag: 'STANDBY' },
-            { id: 'City Cold-Patch Unit 2', dist: '2.5 km', eta: '35m ETA', rating: '4.7', tag: 'AVAILABLE' },
-          ].map(contractor => {
-            const isSelected = selectedContractor === contractor.id;
-            return (
-              <TouchableOpacity 
-                key={contractor.id}
-                style={[
-                  styles.contractorCard, 
-                  { backgroundColor: isDark ? '#09090b' : '#fafafa', borderColor: isDark ? '#18181b' : '#e4e4e7' },
-                  isSelected && styles.contractorCardSelected
-                ]}
-                onPress={() => setSelectedContractor(contractor.id)}
-              >
-                <View style={styles.contractorHeader}>
-                  <View style={styles.contractorInfo}>
-                    <View style={styles.radio}>
-                      {isSelected && <View style={styles.radioInner} />}
-                    </View>
-                    <View>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Text style={[styles.contractorName, { color: isDark ? '#ffffff' : '#09090b' }]}>{contractor.id}</Text>
-                        <View style={styles.bestFitBadge}><Text style={styles.bestFitText}>{contractor.tag}</Text></View>
-                      </View>
-                      <Text style={[styles.contractorStats, { color: isDark ? '#a1a1aa' : '#71717a' }]}>{contractor.dist} • {contractor.eta} • ★ {contractor.rating}</Text>
-                    </View>
-                  </View>
-                </View>
-              </TouchableOpacity>
-            );
-          })}
-
-          <TouchableOpacity 
-            style={styles.dispatchConfirmBtn}
-            onPress={() => handleUpdateStatus('assigned')}
-          >
-            <MaterialIcons name="send" size={18} color="#ffffff" />
-            <Text style={styles.dispatchConfirmBtnText}>
-              Confirm Dispatch: {selectedContractor}
-            </Text>
-          </TouchableOpacity>
         </View>
 
         <View style={{ height: 60 }} />

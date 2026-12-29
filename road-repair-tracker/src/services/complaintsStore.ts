@@ -66,7 +66,7 @@ export const INITIAL_COMPLAINTS: Complaint[] = [
       landmark: 'Near Shaniwar Wada & Mutha Riverfront'
     },
     geoTagImage: {
-      uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAHHYKNb7pG3Z3H1fzvp0NVPQhONNs6ra8CqOmnM1T_eRTL8gLcvz28sjSNN1YXY2hK1AeW1bVOW-0SR8zjyoHVSrgq6Red9VZYD0Gh1JWGYkKFnfObfO5dZCX1DE9MIxehySGCi5vzYgc6lGdny31K8KmI4A_7DdllFR2lrtmnzMyeGdYOpa-TghKsn8Oj5XPSz4Jpg4SBuHsp65Jo-xinhmciKcIKjDaunlPTFpkMtiZXqa7AZXwC',
+      uri: 'local:pothole',
       timestamp: '2026-09-18 10:41:22 UTC+5:30',
       cameraSensor: 'Sony IMX766 • F/1.8 • 1/250s',
       watermark: 'GPS: 18.5205°N, 73.8504°E | Alt: 560m | 2026-09-18 10:41'
@@ -105,7 +105,7 @@ export const INITIAL_COMPLAINTS: Complaint[] = [
       landmark: 'Near Fergusson College Main Gate'
     },
     geoTagImage: {
-      uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuCEkDUzGA9hWz0SLX-qSbrt_Qtv8cCWDu8P-ADqN1tRWk0XttN9GFySosoEd2_0-hTXpoRwgugSVk3uLuROfTE3b5uInQP40spotBfFeCMCAM_yPVejzU8Va411Rtf9S6JZ0pMT65TjEZo7qZv4Fw21JN4T6_wKPZM5w7Lij3WjILNqXenvRhsMrYgMibOnjl5t9nCTSIeGdI_9zTIMP5pGlwZfrKbLPKeagbDMXKlLiLSvGWeDrbau',
+      uri: 'local:cluster',
       timestamp: '2026-09-17 16:14:05 UTC+5:30',
       cameraSensor: 'Samsung GN2 • F/1.9 • 1/500s',
       watermark: 'GPS: 18.5246°N, 73.8415°E | Alt: 562m | 2026-09-17 16:14'
@@ -145,7 +145,7 @@ export const INITIAL_COMPLAINTS: Complaint[] = [
       landmark: 'Near Panchavati Corner & Bus Terminal'
     },
     geoTagImage: {
-      uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAKvD7t4mrCjgkGHs4UNDq1CjUyTF6Grrs4ttjnkk6eVdtRZ-_lJqN2DWb6SdPe1dO-SYictmCKbaNoeCs2HB1Ylsw9VFlPAzxm9CAZLTPRgIYKgalYOQxudv1ViWGzORAnypBNEutmOtSthGVPIBWW3gwU8RtToiq71vHt9GfEjXmkOvnHUHoxcY6bUp-L2z-HbonbX2PCmQKiMDVfWuvXabxJqpWfz5DcleeRwv8WtajL3_HGzb5H',
+      uri: 'local:crack',
       timestamp: '2026-09-16 14:28:50 UTC+5:30',
       cameraSensor: 'iPhone 15 Pro • F/2.2 • 1/1000s',
       watermark: 'GPS: 18.5222°N, 73.8482°E | Alt: 558m | 2026-09-16 14:28'
@@ -184,7 +184,7 @@ export const INITIAL_COMPLAINTS: Complaint[] = [
       landmark: 'Near ICC Trade Towers & Symbiosis'
     },
     geoTagImage: {
-      uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuCVRWiKE8SjaWA9pamQH1j8vlPQswLi7Uz1i6f_idxIMg52DhNi3lY7msUOHl7A_zPFQVWFqKVPy5X9DuNCNDOK5zmwYcG5N7YSK9FTXZ0ZoHBe336T_DYdtsHeeUUqz3MyU1mu_Kq-JITRViOmOM3vLAQjtnSQIdAj9yQ3kHoUzA0dbPjnzvFhSPe9NqwcywTSE4SskCI6V1l7ptirtTAUrW_n87HMvQ8tAV2oOrrfUismNKNd7DQo',
+      uri: 'local:manhole',
       timestamp: '2026-09-18 08:09:12 UTC+5:30',
       cameraSensor: 'Sony IMX890 • F/1.8 • 1/400s',
       watermark: 'GPS: 18.5314°N, 73.8296°E | Alt: 565m | 2026-09-18 08:09'

@@ -1,0 +1,198 @@
+================================================================================
+ROAD DAMAGE DETECTION (RDD2022) — FRONTEND MODEL & INPUT GUIDE
+================================================================================
+
+This file explains:
+1. Which trained model file to connect to your frontend
+2. All input options you should provide in your frontend UI
+3. Exact image preprocessing & output decoding rules for accurate results
+4. Damage class labels, severity rules, and GPS metadata handling
+5. Quick connection examples (JavaScript/Web & Python FastAPI/Flask)
+
+--------------------------------------------------------------------------------
+1. EXPORTED MODEL FILES (Ready to Connect)
+--------------------------------------------------------------------------------
+All trained models are packaged inside:
+  frontend_models/
+
+Recommended Default Model (Highest Accuracy):
+  - frontend_models/yolov5m_rdd2022.onnx   (80.0 MB)  -> Use for Web / JS / Node / Python ONNX Runtime
+  - frontend_models/yolov5m_rdd2022.pt     (40.3 MB)  -> Use for Python PyTorch backend
+
+All Available Trained Models (5-epoch starter benchmark on 1,500 train / 270 val images):
+  1) YOLOv5m (Recommended)
+     - File (ONNX) : frontend_models/yolov5m_rdd2022.onnx (80.0 MB)
+     - File (PyTorch): frontend_models/yolov5m_rdd2022.pt (40.3 MB)
+     - Benchmark   : mAP@0.5 = 0.1451 | Precision = 0.2230 | Recall = 0.2301 | F1 = 0.2265
+
+  2) YOLOv7
+     - File (ONNX) : frontend_models/yolov7_rdd2022.onnx (139.3 MB)
+     - File (PyTorch): frontend_models/yolov7_rdd2022.pt (71.4 MB)
+     - Benchmark   : mAP@0.5 = 0.0753 | Precision = 0.3683 | Recall = 0.1178 | F1 = 0.1785
+
+  3) TPH-YOLOv5 (Transformer Prediction Head + 4-Scale P2-P5)
+     - File (ONNX) : frontend_models/tph_yolov5_rdd2022.onnx (82.2 MB)
+     - File (PyTorch): frontend_models/tph_yolov5_rdd2022.pt (41.5 MB)
+     - Benchmark   : mAP@0.5 = 0.0160 | Precision = 0.5179 | Recall = 0.0836 | F1 = 0.1440
+
+Which format should you pick?
+  - Choose .onnx if connecting to a React / Next.js / HTML+JS frontend (using onnxruntime-web)
+    or a lightweight Python/Node API without needing the full YOLOv5/YOLOv7 codebase.
+  - Choose .pt if connecting to a Python backend (FastAPI / Flask / Streamlit) using PyTorch.
+  - Note: These weights are from the 5-epoch starter run. If you later run full 50-epoch
+    training on dataset.yaml (21,330 images), re-export and replace the files in frontend_models/.
+
+--------------------------------------------------------------------------------
+2. FRONTEND UI INPUT OPTIONS TO PROVIDE TO USERS
+--------------------------------------------------------------------------------
+Give the following controls/options in your frontend interface so users pass valid inputs:
+
+A) Required Input:
+   1. Road Image Upload / Camera Capture
+      - Accepted file types : .jpg, .jpeg, .png
+      - Recommended capture : Clear daylight road surface, dashcam, smartphone, or UAV/drone photo
+      - Optional metadata   : Keep original JPEG EXIF data (not stripped) if you want GPS
+                              latitude/longitude extracted automatically for map pins.
+
+B) Recommended User Controls (with Safe Defaults):
+   2. Confidence Threshold Slider (conf_thres)
+      - UI Label   : "Detection Sensitivity / Confidence Threshold"
+      - Default    : 0.25
+      - Min / Max  : 0.10 to 0.90 (step 0.05)
+      - Behavior   : Lower values (e.g., 0.15) detect fainter cracks but may add false positives.
+                     Higher values (e.g., 0.45+) show only high-certainty damage.
+
+   3. Overlap / NMS Threshold Slider (iou_thres)
+      - UI Label   : "Duplicate Box Filter (IoU Threshold)"
+      - Default    : 0.50  (or 0.45)
+      - Min / Max  : 0.20 to 0.80 (step 0.05)
+      - Behavior   : Merges overlapping boxes on the same crack/pothole.
+
+   4. Model Selector Dropdown (Optional)
+      - Options    :
+          * "yolov5m"    -> frontend_models/yolov5m_rdd2022.onnx    (Recommended / Best overall)
+          * "yolov7"     -> frontend_models/yolov7_rdd2022.onnx     (Alternative CNN detector)
+          * "tph_yolov5" -> frontend_models/tph_yolov5_rdd2022.onnx (4-scale tiny-crack / drone)
+
+   5. Damage Class Filter Checkboxes (Optional)
+      - Allow toggling visibility of the 4 supported damage types:
+          [x] D00 - Longitudinal Crack (ID: 0)
+          [x] D10 - Transverse Crack   (ID: 1)
+          [x] D20 - Alligator Crack    (ID: 2)
+          [x] D40 - Pothole            (ID: 3)
+
+   6. Max Detections per Image (Optional, hidden or advanced setting)
+      - Default    : 100 (Range: 10 to 300)
+
+--------------------------------------------------------------------------------
+3. EXACT MODEL INPUT SPECIFICATION (PREPROCESSING)
+--------------------------------------------------------------------------------
+If your frontend (or backend) runs inference directly on the .onnx file, the image
+MUST be preprocessed exactly like this before feeding it to the model:
+
+  - Input Tensor Name : images
+  - Input Shape       : [1, 3, 640, 640]  (Batch=1, Channels=3, Height=640, Width=640)
+  - Data Type         : float32
+  - Color Channels    : RGB (NOTE: OpenCV loads BGR by default — always convert BGR -> RGB!)
+  - Normalization     : Divide every pixel value by 255.0 so values are in [0.0, 1.0]
+  - Layout            : NCHW (Channel-first: [1, 3, 640, 640], NOT [640, 640, 3])
+  - Resize Strategy   : Letterbox Resize to 640 x 640
+                        * Compute scale = min(640 / orig_width, 640 / orig_height)
+                        * Resize image to (round(orig_width * scale), round(orig_height * scale))
+                        * Place centered on a 640 x 640 canvas filled with gray RGB(114, 114, 114)
+                        * Save padding offsets (pad_x, pad_y) and scale so you can map
+                          detected boxes back to the original image dimensions!
+
+Important: Do NOT stretch a rectangular image directly to 640x640 without letterboxing,
+otherwise crack angles and bounding boxes will be distorted.
+
+--------------------------------------------------------------------------------
+4. EXACT MODEL OUTPUT SPECIFICATION (POSTPROCESSING)
+--------------------------------------------------------------------------------
+  - Output Tensor Name :
+      * yolov5m_rdd2022.onnx    -> "output0" with shape [1, 25200, 9]
+      * tph_yolov5_rdd2022.onnx -> "output0" with shape [1, 102000, 9]
+      * yolov7_rdd2022.onnx     -> "output"  with shape [1, 25200, 9]
+
+  - Each row has 9 float32 values:
+      [cx, cy, w, h, objectness_conf, prob_D00, prob_D10, prob_D20, prob_D40]
+
+      * cx, cy, w, h    : Box center X, center Y, width, height in 640x640 letterbox pixels
+      * objectness_conf : Confidence that an object exists (0.0 to 1.0)
+      * prob_D00..D40   : Class probability for each of the 4 damage classes (0.0 to 1.0)
+
+  - Decoding steps in your code:
+      1) For each row, compute class_scores[c] = objectness_conf * prob[c] for c in {0,1,2,3}
+      2) Pick class_id = argmax(class_scores), confidence = max(class_scores)
+      3) Keep only rows where confidence >= conf_thres (e.g. 0.25)
+      4) Convert (cx, cy, w, h) to (x1, y1, x2, y2):
+           x1 = cx - w / 2,  y1 = cy - h / 2,  x2 = cx + w / 2,  y2 = cy + h / 2
+      5) Run Non-Maximum Suppression (NMS) per class using iou_thres (e.g. 0.50)
+      6) Map boxes back to original image pixels:
+           orig_x1 = clamp((x1 - pad_x) / scale, 0, orig_width)
+           orig_y1 = clamp((y1 - pad_y) / scale, 0, orig_height)
+           orig_x2 = clamp((x2 - pad_x) / scale, 0, orig_width)
+           orig_y2 = clamp((y2 - pad_y) / scale, 0, orig_height)
+
+--------------------------------------------------------------------------------
+5. DAMAGE CLASSES, COLORS & SEVERITY RULES (MATCHING NOTEBOOK)
+--------------------------------------------------------------------------------
+  ID | Code | Label                  | Suggested Box Color (RGB)
+  ---+------+------------------------+--------------------------
+   0 | D00  | D00 Longitudinal Crack | (255, 80, 80)   Red
+   1 | D10  | D10 Transverse Crack   | (80, 200, 80)   Green
+   2 | D20  | D20 Alligator Crack    | (80, 130, 255)  Blue
+   3 | D40  | D40 Pothole            | (255, 190, 0)   Amber/Yellow
+
+  Severity Classification Formula (from Cell 13):
+    Let box_area_ratio = (box_width_norm * box_height_norm)
+      - "High"   : if code in ("D40", "D20") and box_area_ratio >= 0.03
+      - "Medium" : if code == "D40" or box_area_ratio >= 0.02
+      - "Low"    : otherwise
+
+  Suggested JSON Response Shape (API -> Frontend UI):
+    {
+      "image": "road_sample.jpg",
+      "model_used": "YOLOv5m",
+      "detections": [
+        {
+          "damage_code": "D00",
+          "damage_type": "D00 Longitudinal Crack",
+          "confidence": 0.3626,
+          "severity": "Medium",
+          "bbox_xyxy": [120, 410, 185, 580],
+          "gps_lat": null,
+          "gps_lon": null
+        }
+      ]
+    }
+
+--------------------------------------------------------------------------------
+6. HOW TO CONNECT IN YOUR PROJECT
+--------------------------------------------------------------------------------
+Option A — Python Backend (FastAPI / Flask + ONNX Runtime):
+  1. Copy frontend_models/yolov5m_rdd2022.onnx to your backend project folder.
+  2. Install: pip install onnxruntime opencv-python numpy pillow
+  3. Load once at server startup:
+       import onnxruntime as ort
+       session = ort.InferenceSession("yolov5m_rdd2022.onnx", providers=["CPUExecutionProvider"])
+  4. Expose POST /predict accepting:
+       - file (UploadFile: image)
+       - conf_thres (float = 0.25)
+       - iou_thres (float = 0.50)
+       - model_name (str = "yolov5m")
+     Return JSON detections + annotated image to your frontend.
+
+Option B — Direct Browser Frontend (React / Next.js / Vue with onnxruntime-web):
+  1. Copy frontend_models/yolov5m_rdd2022.onnx into your frontend public/models/ folder.
+  2. Install: npm install onnxruntime-web
+  3. Load session in browser:
+       import * as ort from "onnxruntime-web";
+       const session = await ort.InferenceSession.create("/models/yolov5m_rdd2022.onnx");
+  4. Draw uploaded image onto an HTML <canvas> (640x640 letterbox), extract RGB float32
+     NCHW Float32Array normalized by /255.0, run:
+       const tensor = new ort.Tensor("float32", inputData, [1, 3, 640, 640]);
+       const results = await session.run({ images: tensor });
+       const output = results.output0.data; // Float32Array of length 25200 * 9
+  5. Decode boxes + apply NMS in JS and draw boxes on an overlay <canvas>.
+================================================================================
